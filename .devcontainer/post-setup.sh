@@ -37,6 +37,10 @@ sudo apt install -y  intel-media-va-driver-non-free vainfo
 # Check with: vulkaninfo --summary
 sudo apt install -y  mesa-vulkan-drivers vulkan-tools
 
+# Standard fonts for GUI apps started from the container (symbols such as ⚙ otherwise show
+# as boxes). Check with: fc-match "sans:charset=2699"
+sudo apt install -y  fonts-noto-core fonts-noto-ui-core fonts-noto-color-emoji fonts-symbola fonts-liberation2
+
 echo ""
 echo "==> Post-setup complete."
 echo "    Next:"
