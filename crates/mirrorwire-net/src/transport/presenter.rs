@@ -487,6 +487,16 @@ async fn handle_viewer(incoming: quinn::Incoming, shared: Arc<SessionShared>) ->
                         }
                     }
                 }
+                Control::MinBitrate { kbps } => {
+                    // A state, not an event: clamped by the controller, only changes logged.
+                    if shared.fec.set_min_bitrate(kbps) {
+                        if kbps == 0 {
+                            tracing::info!("viewer {name} minimum bitrate: automatic");
+                        } else {
+                            tracing::info!("viewer {name} minimum bitrate: {:.1} Mbit/s", kbps as f32 / 1000.0);
+                        }
+                    }
+                }
                 Control::Bye => return Ok::<_, anyhow::Error>(()),
                 other => tracing::debug!("ignoring {other:?}"),
             }

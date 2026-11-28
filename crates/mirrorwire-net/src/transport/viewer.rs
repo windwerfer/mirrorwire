@@ -211,6 +211,12 @@ impl ViewerSession {
         let _ = self.control.send(Control::VideoPaused { paused });
     }
 
+    /// The lowest bitrate the presenter's adaptive bitrate may cut to (`min_bitrate`,
+    /// protocol 13; kbit/s, 0 = automatic).
+    pub fn send_min_bitrate(&self, kbps: u32) {
+        let _ = self.control.send(Control::MinBitrate { kbps });
+    }
+
     pub fn control_sender(&self) -> mpsc::UnboundedSender<Control> {
         self.control.clone()
     }

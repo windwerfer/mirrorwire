@@ -194,6 +194,12 @@ impl LinkState {
                 self.encoder_kbps() as f32 / 1000.0
             );
         }
+        if self.adaptive && self.rate.min_kbps() > 0 {
+            line += &format!(
+                "  ·  viewer minimum {:.1} Mbit/s",
+                self.rate.floor_kbps() as f32 / 1000.0
+            );
+        }
         if self.adaptive && self.rate.congested() {
             line += "  ·  lowered: the link is congested";
         }
@@ -278,6 +284,15 @@ impl LinkControl {
     /// The user's bitrate setting (kbit/s): the adaptive ceiling.
     pub fn set_ceiling(&self, kbps: u32) {
         self.lock().rate.set_ceiling(kbps);
+    }
+
+    /// The viewer's minimum bitrate (`min_bitrate`, kbit/s, 0 = automatic). Returns whether it
+    /// changed.
+    pub(super) fn set_min_bitrate(&self, kbps: u32) -> bool {
+        let mut s = self.lock();
+        let changed = s.rate.min_kbps() != kbps;
+        s.rate.set_min(kbps);
+        changed
     }
 
     /// The encoder target for the next frames (kbit/s), see [`LinkState::encoder_kbps`].
@@ -509,10 +524,15 @@ fn log_probe(s: &LinkState, was_probing: bool) {
 /// `bitrate 18.0 of 40.0 Mbit/s (adaptive), encoder 15.2, rtt 6 ms`
 pub fn rate_summary(s: &LinkState) -> String {
     format!(
-        "bitrate {:.1} of {:.1} Mbit/s ({}), encoder {:.1}, rtt {:.0} ms{}{}",
+        "bitrate {:.1} of {:.1} Mbit/s ({}{}), encoder {:.1}, rtt {:.0} ms{}{}",
         s.budget_kbps() as f32 / 1000.0,
         s.rate.ceiling_kbps() as f32 / 1000.0,
         if s.adaptive { "adaptive" } else { "fixed" },
+        if s.adaptive && s.rate.min_kbps() > 0 {
+            format!(", viewer min {:.1}", s.rate.floor_kbps() as f32 / 1000.0)
+        } else {
+            String::new()
+        },
         s.encoder_kbps() as f32 / 1000.0,
         s.rtt_ms,
         s.queue.map_or(String::new(), |q| format!(", viewer {q}")),
@@ -606,6 +626,31 @@ mod tests {
         s.mode = FecMode::Off;
         assert_eq!((s.overheads(), s.probe_kbps()), (None, None));
         assert!(!s.bitrate_line().contains("probing"));
+    }
+
+    #[test]
+    fn the_viewer_minimum_lifts_the_budget_and_a_new_viewer_starts_without_it() {
+        let link = LinkControl::new(FecMode::Auto);
+        link.set_ceiling(40_000);
+        link.viewer_connected(peer("aa", 2));
+        overrun(&link);
+        assert!(link.budget_kbps() < 10_000);
+        assert!(link.set_min_bitrate(15_000));
+        assert!(!link.set_min_bitrate(15_000), "same value: no change");
+        assert_eq!(link.budget_kbps(), 15_000);
+        let line = link.snapshot().bitrate_line();
+        assert!(line.contains("viewer minimum 15.0 Mbit/s"), "{line}");
+        assert!(rate_summary(&link.snapshot()).contains("(adaptive, viewer min 15.0)"));
+        overrun(&link);
+        assert_eq!(link.budget_kbps(), 15_000, "cuts stop at the minimum");
+        // A hostile value only reaches the presenter's own setting.
+        link.set_min_bitrate(u32::MAX);
+        assert_eq!(link.budget_kbps(), 40_000);
+        // The next viewer is automatic again.
+        link.viewer_connected(peer("bb", 3));
+        let s = link.snapshot();
+        assert_eq!(s.rate.min_kbps(), 0);
+        assert!(!s.bitrate_line().contains("viewer minimum"));
     }
 
     #[test]

@@ -126,6 +126,14 @@ pub enum Control {
     VideoPaused {
         paused: bool,
     },
+    /// Viewer -> presenter: the lowest bitrate the adaptive bitrate may cut to, in kbit/s
+    /// (protocol 13; the viewer's ☰ "Minimum bitrate" slider). `0` = automatic (the built-in
+    /// floor). The presenter clamps it to its own floor..ceiling, so a hostile value can only
+    /// ask for the presenter's bitrate setting. Sent on change and again after a reconnect; a
+    /// new connection starts at automatic.
+    MinBitrate {
+        kbps: u32,
+    },
     Bye,
 }
 
@@ -652,6 +660,31 @@ mod tests {
             r#"{"type":"video_paused"}"#,
             r#"{"type":"video_paused","paused":0}"#,
             r#"{"type":"video_paused","paused":"no"}"#,
+        ] {
+            assert!(Control::decode_body(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn min_bitrate_wire() {
+        let msg = Control::MinBitrate { kbps: 12_000 };
+        let wire = msg.encode();
+        assert_eq!(
+            std::str::from_utf8(&wire[4..]).unwrap(),
+            r#"{"type":"min_bitrate","kbps":12000}"#
+        );
+        assert_eq!(Control::decode_body(&wire[4..]).unwrap(), msg);
+        assert_eq!(
+            Control::decode_body(br#"{"type":"min_bitrate","kbps":4294967295}"#).unwrap(),
+            Control::MinBitrate { kbps: u32::MAX }
+        );
+        for bad in [
+            r#"{"type":"min_bitrate"}"#,
+            r#"{"type":"min_bitrate","kbps":null}"#,
+            r#"{"type":"min_bitrate","kbps":-1}"#,
+            r#"{"type":"min_bitrate","kbps":4294967296}"#,
+            r#"{"type":"min_bitrate","kbps":1.5}"#,
+            r#"{"type":"min_bitrate","kbps":"10"}"#,
         ] {
             assert!(Control::decode_body(bad.as_bytes()).is_err(), "{bad}");
         }

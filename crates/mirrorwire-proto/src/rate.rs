@@ -245,6 +245,8 @@ pub struct LinkMemory {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AdaptiveBitrate {
     ceiling_kbps: u32,
+    /// The viewer's minimum (`min_bitrate`, protocol 13); 0 = only [`FLOOR_KBPS`].
+    min_kbps: u32,
     budget_kbps: f32,
     last_sample_ms: Option<u64>,
     last_cut_ms: Option<u64>,
@@ -293,6 +295,7 @@ impl AdaptiveBitrate {
         let budget_kbps = start_kbps.clamp(floor, ceiling_kbps) as f32;
         Self {
             ceiling_kbps,
+            min_kbps: 0,
             budget_kbps,
             last_sample_ms: None,
             last_cut_ms: None,
@@ -377,8 +380,26 @@ impl AdaptiveBitrate {
         self.random_loss_pct
     }
 
+    /// [`FLOOR_KBPS`] or the viewer's minimum if higher, but never above the ceiling.
     pub fn floor_kbps(&self) -> u32 {
-        FLOOR_KBPS.min(self.ceiling_kbps)
+        FLOOR_KBPS.max(self.min_kbps).min(self.ceiling_kbps)
+    }
+
+    /// The viewer's minimum (kbit/s, 0 = automatic).
+    pub fn min_kbps(&self) -> u32 {
+        self.min_kbps
+    }
+
+    /// The viewer asked for a minimum bitrate (`min_bitrate`; 0 = automatic). Raising it lifts
+    /// the budget at once; lowering it leaves the budget where it is for the controller to
+    /// move. The ceiling still wins ([`Self::floor_kbps`]).
+    pub fn set_min(&mut self, min_kbps: u32) {
+        self.min_kbps = min_kbps;
+        let floor = self.floor_kbps() as f32;
+        if self.budget_kbps < floor {
+            self.budget_kbps = floor;
+        }
+        self.video_kbps = self.video_kbps.max(floor).min(self.budget_kbps);
     }
 
     /// The user's bitrate setting. Lowering it caps the budget at once;
@@ -823,6 +844,29 @@ mod tests {
             },
         );
         assert_eq!(c.budget_kbps(), 8_000);
+    }
+
+    #[test]
+    fn viewer_minimum_holds_against_cuts_and_the_ceiling_wins() {
+        let mut c = at_ceiling(40_000);
+        let mut t = 0;
+        assert_eq!(feed(&mut c, loss(30.0), 40, &mut t), FLOOR_KBPS);
+        // Raising the minimum lifts the budget at once; cuts stop there.
+        c.set_min(12_000);
+        assert_eq!((c.budget_kbps(), c.video_budget_kbps()), (12_000, 12_000));
+        assert_eq!(feed(&mut c, loss(30.0), 40, &mut t), 12_000);
+        // Above the ceiling: the ceiling.
+        c.set_min(u32::MAX);
+        assert_eq!(c.floor_kbps(), 40_000);
+        assert_eq!(c.budget_kbps(), 40_000);
+        // Back to automatic: the budget stays until the controller cuts it.
+        c.set_min(0);
+        assert_eq!(c.budget_kbps(), 40_000);
+        assert_eq!(feed(&mut c, loss(30.0), 40, &mut t), FLOOR_KBPS);
+        // A new viewer starts at automatic.
+        c.set_min(20_000);
+        c.reset();
+        assert_eq!((c.min_kbps(), c.floor_kbps()), (0, FLOOR_KBPS));
     }
 
     #[test]
