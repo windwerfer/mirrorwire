@@ -48,12 +48,20 @@ impl MirrorApp {
             // No session (connecting, or reconnecting after the presenter ended it): the next
             // one starts without our choice, so send it again once it is up.
             self.video_paused_sent = None;
+            self.min_bitrate_sent = None;
         }
         if let Some(tx) = &status.control {
             if self.video_paused_sent != Some(want_pause) {
                 let _ =
                     tx.send(mirrorwire_proto::control::Control::VideoPaused { paused: want_pause });
                 self.video_paused_sent = Some(want_pause);
+            }
+            // The ☰ "Minimum bitrate" (protocol 13): a new connection starts at automatic.
+            if self.min_bitrate_sent != Some(self.min_bitrate_kbps) {
+                let _ = tx.send(mirrorwire_proto::control::Control::MinBitrate {
+                    kbps: self.min_bitrate_kbps,
+                });
+                self.min_bitrate_sent = Some(self.min_bitrate_kbps);
             }
         }
 
@@ -256,6 +264,10 @@ impl MirrorApp {
             self.overlay.hidden,
         );
         let (mut pixel_exact, mut fullscreen) = (self.pixel_exact, self.fullscreen);
+        let mut min_bitrate = self.min_bitrate_kbps;
+        let mut save_min_bitrate = false;
+        let min_bitrate_max =
+            chrome::min_bitrate_max_mbps(status.stream.as_ref().map(|s| s.bitrate_kbps));
         egui::Popup::menu(&corner.menu)
             .id(menu_id)
             .align(egui::RectAlign::LEFT_START)
@@ -300,7 +312,26 @@ impl MirrorApp {
                 toggle_fs |= ui
                     .checkbox(&mut fullscreen, "Fullscreen (F / double-click)")
                     .changed();
+                ui.separator();
+                let text_size = egui::TextStyle::Body.resolve(ui.style()).size;
+                save_min_bitrate =
+                    chrome::min_bitrate_slider(ui, &mut min_bitrate, min_bitrate_max, text_size)
+                        .commit;
+                if let Some(note) = &self.min_bitrate_note {
+                    ui.colored_label(egui::Color32::LIGHT_RED, note);
+                }
             });
+        // Sent by the block at the top of the next frame; saved once the slider is let go.
+        self.min_bitrate_kbps = min_bitrate;
+        if save_min_bitrate {
+            self.min_bitrate_note =
+                mirrorwire_net::settings::save_min_bitrate(&self.config_dir, min_bitrate)
+                    .err()
+                    .map(|e| {
+                        tracing::warn!("saving Minimum bitrate: {e:#}");
+                        format!("Could not save this choice: {e:#}")
+                    });
+        }
         if let Some(mode) = chosen_mode {
             self.set_view_mode(mode, &status);
         } else if toggle_pen {

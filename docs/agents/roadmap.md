@@ -317,7 +317,11 @@ target), **planned**, **idea**. Update this file when an item moves.
 
 ## Planned
 
-- **Adaptive bitrate follow-ups:** tune the thresholds on the T480s → iMac Wi-Fi; VAAPI bitrate
+- **Adaptive bitrate follow-ups:** queue cuts on Wi-Fi jitter while the link is nearly idle
+  (2026-11-28 presenter log: budget pinned at the 3 Mbit/s floor, "cut 3.0 -> 3.0: queue 25 ms
+  (max 101, +114 ms/s)" every few seconds at 0.4 Mbit/s sent; the viewer's **Minimum bitrate**
+  slider, protocol 13, is the user's override, built 2026-11-28; next: no queue cut while the
+  presenter sends well under its budget); tune the thresholds on the T480s → iMac Wi-Fi; VAAPI bitrate
   changes **done via encoder reopen (item 0.6 closed 2026-11-18)**: FFmpeg's h264_vaapi only reads the
   rate when opened, so it reopens with a keyframe, rate-limited; a live libva change is not worth its size (see decisions.md); per-frame pacing to the budget for every frame (keyframes and the frames behind them are paced since 2026-11-16; pacing everything at exactly the budget built up seconds of lag in the sim).
 - **FEC follow-ups:** measure on real Wi-Fi and tune the auto curve. (Keyframes, parity

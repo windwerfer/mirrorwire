@@ -73,6 +73,13 @@ struct ViewerApp {
     view_mode: ViewMode,
     /// `video_paused` last sent on this connection (`None` = not yet: send on connect).
     video_paused_sent: Option<bool>,
+    /// ☰ "Minimum bitrate" (kbit/s, 0 = automatic; saved), asked of the presenter's adaptive
+    /// bitrate (`min_bitrate`, protocol 13).
+    min_bitrate_kbps: u32,
+    /// `min_bitrate` last sent on this connection (`None` = not yet: send on connect).
+    min_bitrate_sent: Option<u32>,
+    /// Why the Minimum bitrate could not be saved (shown in the menu).
+    min_bitrate_note: Option<String>,
     /// Stroke state and hover/move coalescing (`mirrorwire_proto::control`).
     sampler: mirrorwire_proto::control::PenSampler,
     /// Last pen/touch force seen while pen mode is on (`None`: the device reports none).
@@ -119,6 +126,7 @@ impl ViewerApp {
             }
         };
         let show_stats = mirrorwire_net::settings::show_stats_saved(&data_dir);
+        let min_bitrate_kbps = mirrorwire_net::settings::min_bitrate_saved(&data_dir);
         let (browser, browse_error) = {
             let _guard = runtime.enter();
             match Browser::start() {
@@ -151,6 +159,9 @@ impl ViewerApp {
             pen_mode: false,
             view_mode: ViewMode::Video,
             video_paused_sent: None,
+            min_bitrate_kbps,
+            min_bitrate_sent: None,
+            min_bitrate_note: None,
             sampler: mirrorwire_proto::control::PenSampler::default(),
             pen_pressure: None,
             last_uri_check: Instant::now() - Duration::from_secs(1),
@@ -173,6 +184,7 @@ impl ViewerApp {
         self.clear_picture();
         self.cursor_tex = None;
         self.video_paused_sent = None;
+        self.min_bitrate_sent = None;
         self.target_name = target
             .name
             .clone()
@@ -378,11 +390,22 @@ impl ViewerApp {
     fn video_ui(&mut self, ui: &mut egui::Ui, status: &session::Status) {
         // Tell the presenter whether we show video (again after every reconnect).
         let want_pause = self.view_mode != ViewMode::Video;
+        if status.control.is_none() {
+            // Between sessions: the next one starts at automatic, so send it again once up.
+            self.min_bitrate_sent = None;
+        }
         if let Some(tx) = &status.control {
             if self.video_paused_sent != Some(want_pause) {
                 let _ =
                     tx.send(mirrorwire_proto::control::Control::VideoPaused { paused: want_pause });
                 self.video_paused_sent = Some(want_pause);
+            }
+            // The ☰ "Minimum bitrate" (protocol 13): a new connection starts at automatic.
+            if self.min_bitrate_sent != Some(self.min_bitrate_kbps) {
+                let _ = tx.send(mirrorwire_proto::control::Control::MinBitrate {
+                    kbps: self.min_bitrate_kbps,
+                });
+                self.min_bitrate_sent = Some(self.min_bitrate_kbps);
             }
         }
         let rect = ui.max_rect();
@@ -549,6 +572,10 @@ impl ViewerApp {
         );
         let mut overlay = self.overlay;
         let mut stats_changed = false;
+        let mut min_bitrate = self.min_bitrate_kbps;
+        let mut save_min_bitrate = false;
+        let min_bitrate_max =
+            chrome::min_bitrate_max_mbps(status.stream.as_ref().map(|s| s.bitrate_kbps));
         egui::Popup::menu(&corner.menu)
             .id(menu_id)
             .align(egui::RectAlign::LEFT_START)
@@ -589,6 +616,15 @@ impl ViewerApp {
                         ViewMode::Video
                     });
                 }
+                ui.separator();
+                // A wide, tall slider for a finger.
+                ui.style_mut().spacing.slider_width = 220.0;
+                ui.style_mut().spacing.slider_rail_height = 10.0;
+                save_min_bitrate =
+                    chrome::min_bitrate_slider(ui, &mut min_bitrate, min_bitrate_max, 20.0).commit;
+                if let Some(note) = &self.min_bitrate_note {
+                    ui.colored_label(egui::Color32::LIGHT_RED, note);
+                }
             });
         if let Some(mode) = chosen_mode {
             self.set_view_mode(mode, status);
@@ -601,6 +637,17 @@ impl ViewerApp {
             }
         }
         self.overlay = overlay;
+        // Sent at the top of the next frame; saved once the slider is let go.
+        self.min_bitrate_kbps = min_bitrate;
+        if save_min_bitrate {
+            self.min_bitrate_note =
+                mirrorwire_net::settings::save_min_bitrate(&self.data_dir, min_bitrate)
+                    .err()
+                    .map(|e| {
+                        tracing::warn!("saving Minimum bitrate: {e:#}");
+                        format!("Could not save this choice: {e:#}")
+                    });
+        }
         if stats_changed {
             self.overlay_note =
                 mirrorwire_net::settings::save_show_stats(&self.data_dir, overlay.show_stats)

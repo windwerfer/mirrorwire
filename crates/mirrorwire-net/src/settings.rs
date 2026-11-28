@@ -43,6 +43,10 @@ pub struct Settings {
     /// unreadable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_stats: Option<String>,
+    /// Viewer: the ☰ "Minimum bitrate" it asks the presenter for (`min_bitrate`), in kbit/s.
+    /// Missing or 0 means automatic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_bitrate_kbps: Option<u32>,
 }
 
 impl Settings {
@@ -153,6 +157,23 @@ pub fn save_show_stats(config_dir: &Path, on: bool) -> Result<()> {
     settings.save(config_dir)
 }
 
+/// The viewer's saved "Minimum bitrate" (kbit/s, 0 = automatic).
+pub fn min_bitrate_saved(config_dir: &Path) -> u32 {
+    Settings::load(config_dir).min_bitrate_kbps.unwrap_or(0)
+}
+
+/// Persist the viewer's "Minimum bitrate" (0 = automatic, stored as missing), keeping every
+/// other setting.
+pub fn save_min_bitrate(config_dir: &Path, kbps: u32) -> Result<()> {
+    let mut settings = Settings::load(config_dir);
+    let value = (kbps > 0).then_some(kbps);
+    if settings.min_bitrate_kbps == value {
+        return Ok(());
+    }
+    settings.min_bitrate_kbps = value;
+    settings.save(config_dir)
+}
+
 /// `MIRRORWIRE_PORT` when it is set to a valid `u16` (including `0`).
 pub fn port_from_env() -> Option<u16> {
     let raw = std::env::var("MIRRORWIRE_PORT").ok()?;
@@ -259,6 +280,7 @@ mod tests {
             pen_pressure: Some("on".into()),
             filmcraft_encoder: Some("on".into()),
             show_stats: Some("off".into()),
+            min_bitrate_kbps: Some(12_000),
         };
         settings.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), settings);
@@ -330,6 +352,22 @@ mod tests {
         assert!(!filmcraft_encoder_saved(&dir));
         std::fs::write(Settings::path(&dir), b"{not json").unwrap();
         assert!(!filmcraft_encoder_saved(&dir));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn min_bitrate_is_automatic_by_default_and_persists() {
+        let dir = temp_dir();
+        assert_eq!(min_bitrate_saved(&dir), 0);
+        save_show_stats(&dir, false).unwrap();
+        save_min_bitrate(&dir, 15_000).unwrap();
+        assert_eq!(min_bitrate_saved(&dir), 15_000);
+        assert!(!show_stats_saved(&dir), "other settings survive");
+        save_min_bitrate(&dir, 0).unwrap();
+        assert_eq!(Settings::load(&dir).min_bitrate_kbps, None);
+        // A broken file means automatic, never a crash.
+        std::fs::write(Settings::path(&dir), r#"{"min_bitrate_kbps": -5}"#).unwrap();
+        assert_eq!(min_bitrate_saved(&dir), 0);
         std::fs::remove_dir_all(&dir).ok();
     }
 

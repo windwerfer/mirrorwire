@@ -178,6 +178,7 @@ pub fn run(
                 let use_filmcraft =
                     !HAS_FFMPEG || mirrorwire_net::settings::filmcraft_encoder_saved(&config_dir);
                 let show_stats = mirrorwire_net::settings::show_stats_saved(&config_dir);
+                let min_bitrate_kbps = mirrorwire_net::settings::min_bitrate_saved(&config_dir);
                 let mut app = MirrorApp {
                     identity,
                     runtime: handle,
@@ -205,6 +206,9 @@ pub fn run(
                     pen_mode: false,
                     view_mode: ViewMode::Video,
                     video_paused_sent: None,
+                    min_bitrate_kbps,
+                    min_bitrate_sent: None,
+                    min_bitrate_note: None,
                     sampler: mirrorwire_proto::control::PenSampler::default(),
                     pen_pressure: None,
                     fullscreen: false,
@@ -308,6 +312,13 @@ struct MirrorApp {
     view_mode: ViewMode,
     /// `video_paused` last sent on this connection (`None` = not yet: send on connect).
     video_paused_sent: Option<bool>,
+    /// ☰ "Minimum bitrate" (kbit/s, 0 = automatic; saved), asked of the presenter's adaptive
+    /// bitrate (`min_bitrate`, protocol 13).
+    min_bitrate_kbps: u32,
+    /// `min_bitrate` last sent on this connection (`None` = not yet: send on connect).
+    min_bitrate_sent: Option<u32>,
+    /// Why the Minimum bitrate could not be saved (shown in the menu).
+    min_bitrate_note: Option<String>,
     /// Stroke state and hover/move coalescing for the pen (`mirrorwire_proto::control`).
     sampler: mirrorwire_proto::control::PenSampler,
     /// Last pen/touch force seen while pen mode is on (`None`: no sensor, e.g. a mouse).
@@ -376,6 +387,7 @@ impl MirrorApp {
     fn connect(&mut self, ctx: &egui::Context, target: ConnectInfo) {
         let repaint = ctx.clone();
         self.video_paused_sent = None;
+        self.min_bitrate_sent = None;
         self.error = None;
         self.scan = None;
         self.texture = None;

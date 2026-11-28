@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Breaking
+- Protocol version 13: new `min_bitrate` control message. **Update the presenter, the desktop
+  viewer and the Android viewer together**; a peer of another version is rejected with an
+  "update both devices" message.
+
+### Added
+- Viewer ☰ menu (desktop and Android): **Minimum bitrate** slider, Auto (default) up to the
+  presenter's bitrate setting. The presenter's adaptive bitrate never cuts below it. Owner
+  report: a blurry picture; the presenter log showed the budget pinned at the 3 Mbit/s floor,
+  cut again every few seconds on a small Wi-Fi queue (mean ~20 ms, max 50–140 ms) while only
+  0.4 Mbit/s was sent. Saved in `settings.json` (`min_bitrate_kbps`); the presenter's bitrate
+  line shows `viewer minimum N Mbit/s`.
+
 ### Fixed
 - Pen mode: **a hovering pen now moves the presenter's cursor** (owner report: hover was not
   visible on the presenter). Cause: both viewers sent `pointer` messages only between pen down

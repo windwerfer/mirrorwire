@@ -84,6 +84,84 @@ pub fn corner(ui: &mut egui::Ui, screen: egui::Rect, top: f32, pen_on: bool) -> 
     }
 }
 
+/// Left end of the ☰ "Minimum bitrate" slider, in Mbit/s: "Auto", the presenter's own floor
+/// (`mirrorwire_proto::rate::FLOOR_KBPS`).
+pub const MIN_BITRATE_AUTO_MBPS: u32 = 3;
+
+/// Right end of the slider: the presenter's bitrate setting from `stream_info` (its ceiling;
+/// a higher minimum is clamped there anyway), 40 Mbit/s before it is known.
+pub fn min_bitrate_max_mbps(stream_kbps: Option<u32>) -> u32 {
+    stream_kbps
+        .map_or(40, |k| k / 1000)
+        .clamp(MIN_BITRATE_AUTO_MBPS + 1, 1000)
+}
+
+/// What the slider shows for a minimum (kbit/s, 0 = automatic).
+pub fn min_bitrate_label(kbps: u32) -> String {
+    if kbps == 0 {
+        "Auto".to_owned()
+    } else {
+        format!("{} Mbit/s", kbps / 1000)
+    }
+}
+
+/// What the ☰ "Minimum bitrate" slider did this frame.
+pub struct MinBitrateSlider {
+    /// The change is final (released, clicked or keyed): the moment to save it.
+    pub commit: bool,
+    /// Where the slider is (for tests).
+    #[allow(dead_code)]
+    pub rect: egui::Rect,
+}
+
+/// The ☰ menu's "Minimum bitrate" slider. `kbps` is the viewer's minimum (0 = automatic, what
+/// `min_bitrate` sends).
+pub fn min_bitrate_slider(
+    ui: &mut egui::Ui,
+    kbps: &mut u32,
+    max_mbps: u32,
+    text_size: f32,
+) -> MinBitrateSlider {
+    ui.label(egui::RichText::new("Minimum bitrate").size(text_size));
+    let mut mbps = if *kbps == 0 {
+        MIN_BITRATE_AUTO_MBPS
+    } else {
+        (*kbps / 1000).clamp(MIN_BITRATE_AUTO_MBPS, max_mbps)
+    };
+    let response = ui
+        .add(
+            egui::Slider::new(&mut mbps, MIN_BITRATE_AUTO_MBPS..=max_mbps)
+                .step_by(1.0)
+                .custom_formatter(|v, _| {
+                    let mbps = v.round() as u32;
+                    min_bitrate_label(if mbps <= MIN_BITRATE_AUTO_MBPS {
+                        0
+                    } else {
+                        mbps * 1000
+                    })
+                }),
+        )
+        .on_hover_text(
+            "The presenter's adaptive bitrate never goes below this. Higher: a sharper \
+             picture. Too high for the network: stutter and lost frames. Auto: the \
+             presenter decides alone. No effect when its adaptive bitrate is off.",
+        );
+    // Only a move by the user changes it: a saved value above this presenter's setting stays
+    // (the presenter clamps it).
+    let changed = response.changed();
+    if changed {
+        *kbps = if mbps <= MIN_BITRATE_AUTO_MBPS {
+            0
+        } else {
+            mbps * 1000
+        };
+    }
+    MinBitrateSlider {
+        commit: response.drag_stopped() || (changed && !response.dragged()),
+        rect: response.rect,
+    }
+}
+
 /// One square icon button over the video, with an accessible name and a tooltip.
 pub fn icon_button(
     ui: &mut egui::Ui,
@@ -178,6 +256,17 @@ pub fn paint_icon(painter: &egui::Painter, r: egui::Rect, icon: Icon, color: egu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn min_bitrate_range_and_labels() {
+        assert_eq!(min_bitrate_max_mbps(None), 40);
+        assert_eq!(min_bitrate_max_mbps(Some(25_000)), 25);
+        // A presenter set to (almost) the floor still gets a usable slider.
+        assert_eq!(min_bitrate_max_mbps(Some(1_000)), MIN_BITRATE_AUTO_MBPS + 1);
+        assert_eq!(min_bitrate_max_mbps(Some(u32::MAX)), 1000);
+        assert_eq!(min_bitrate_label(0), "Auto");
+        assert_eq!(min_bitrate_label(12_000), "12 Mbit/s");
+    }
 
     #[test]
     fn hide_keeps_choices_and_only_hides() {
