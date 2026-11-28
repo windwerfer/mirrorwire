@@ -32,6 +32,11 @@ sudo apt update
 sudo apt install -y  libclang-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libavfilter-dev libavdevice-dev libpipewire-0.3-dev libva-dev
 sudo apt install -y  intel-media-va-driver-non-free vainfo
 
+# Vulkan driver for the GUI (wgpu). Without it the loader logs
+# "vkCreateInstance: Found no drivers!" and wgpu falls back to OpenGL.
+# Check with: vulkaninfo --summary
+sudo apt install -y  mesa-vulkan-drivers vulkan-tools
+
 echo ""
 echo "==> Post-setup complete."
 echo "    Next:"
