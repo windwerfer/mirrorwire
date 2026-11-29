@@ -27,7 +27,11 @@
             "type": "volume",
             "source": "neurofeed_tmp",
             "target": "/tmp"
-        }
+        },
+        // for diagnostics of input freezes when running tests. happend multiple times that the dispaly manager lost input controll
+        // this does not fix this, but enables the agent to find out why.
+        "source=/var/log/journal,target=/var/log/journal,type=bind,readonly",
+        "source=/etc/machine-id,target=/etc/machine-id,type=bind,readonly"
     ],
     "remoteUser": "vscode",
     "containerUser": "vscode",
