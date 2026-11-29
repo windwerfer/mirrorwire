@@ -2,7 +2,9 @@ use crate::frame::{EncodedFrame, PixelFormat, RawFrame};
 use crate::hw::{self, HwRef};
 use anyhow::{anyhow, bail, Context as _, Result};
 use bytes::Bytes;
-use ffmpeg_next::{codec, encoder, ffi, format::Pixel, software::scaling, Dictionary, Packet};
+use ffmpeg_next::{
+    codec, color, encoder, ffi, format::Pixel, software::scaling, Dictionary, Packet,
+};
 use mirrorwire_proto::clock::now_us;
 
 use super::path;
@@ -204,6 +206,12 @@ impl FfmpegEncoder {
         enc.set_frame_rate(Some((config.fps as i32, 1)));
         enc.set_max_b_frames(0);
         enc.set_gop(gop);
+        // What the converters (swscale, VAAPI VPP) produce (protocol.md §3). Without these
+        // labels Android's hardware path takes HD video for BT.709 and shows wrong hues.
+        enc.set_colorspace(color::Space::SMPTE170M);
+        enc.set_color_range(color::Range::MPEG);
+        enc.set_color_primaries(color::Primaries::BT709);
+        enc.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
         // SAFETY: `raw` points to the live, unopened `AVCodecContext` owned by `enc`, which is
         // borrowed mutably; only plain integer fields are set.
         unsafe {

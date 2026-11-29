@@ -73,7 +73,10 @@ impl VaapiVpp {
         let vpp_name = vpp.name().to_owned();
 
         let mut graph = ffmpeg_next::filter::Graph::new();
-        let vpp_args = format!("w={dst_w}:h={dst_h}:format=nv12");
+        // BT.601 limited range, as the encoder labels it (protocol.md §3); don't leave the
+        // matrix to the driver's default.
+        let vpp_args =
+            format!("w={dst_w}:h={dst_h}:format=nv12:out_color_matrix=smpte170m:out_range=tv");
         let mut in_ctx = match input {
             VppInput::System(src) => {
                 // Pixel formats by number: FFmpeg names (bgr0) differ from

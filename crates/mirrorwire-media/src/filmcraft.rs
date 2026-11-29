@@ -55,12 +55,12 @@ impl FcEncoder {
             .and_then(|s| s.parse().ok())
             .filter(|&n: &usize| n > 0)
             .unwrap_or_else(|| default_slices(h));
-        // Same picture as the x264 path (swscale defaults); leave the VUI
-        // colour description unspecified like x264 does.
+        // Same labels as the FFmpeg encoders (protocol.md §3): BT.709 primaries and
+        // transfer, BT.601 (SMPTE 170M) matrix, limited range.
         cfg.color = fc::ColorConfig {
-            primaries: 2,
-            transfer: 2,
-            matrix: 2,
+            primaries: 1,
+            transfer: 1,
+            matrix: 6,
             full_range: false,
         };
         let kbps = config.bitrate_kbps.max(100);

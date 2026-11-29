@@ -1,6 +1,6 @@
 //! YUV 4:2:0 → RGBA on the CPU, for `AImage` planes with any row and pixel
-//! stride (I420 has pixel stride 1, NV12/NV21 views have 2). BT.709,
-//! full range, the same matrix as the desktop GL shader.
+//! stride (I420 has pixel stride 1, NV12/NV21 views have 2). BT.601,
+//! limited range (protocol.md §3), the same matrix as the desktop GL shader.
 
 /// One plane of an image: bytes, row stride, pixel stride.
 #[derive(Clone, Copy)]
@@ -30,13 +30,14 @@ pub fn to_rgba(w: usize, h: usize, y: Plane, u: Plane, v: Plane, out: &mut Vec<u
     for (row, line) in out.chunks_exact_mut(w * 4).enumerate().take(h) {
         let crow = row / 2;
         for (col, px) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let luma = y.at(col, row) as i32;
+            let luma = 1192 * (y.at(col, row) as i32 - 16) + 512;
             let cb = u.at(col / 2, crow) as i32 - 128;
             let cr = v.at(col / 2, crow) as i32 - 128;
-            // Fixed point (x1024) of r = y + 1.5748 cr, g = y - 0.1873 cb - 0.4681 cr, b = y + 1.8556 cb.
-            let r = luma + ((1613 * cr) >> 10);
-            let g = luma - ((192 * cb + 479 * cr) >> 10);
-            let b = luma + ((1900 * cb) >> 10);
+            // Fixed point (x1024, rounded) of l = 1.1644 (y - 16), r = l + 1.5960 cr,
+            // g = l - 0.3918 cb - 0.8130 cr, b = l + 2.0172 cb.
+            let r = (luma + 1634 * cr) >> 10;
+            let g = (luma - 401 * cb - 832 * cr) >> 10;
+            let b = (luma + 2066 * cb) >> 10;
             *px = [
                 r.clamp(0, 255) as u8,
                 g.clamp(0, 255) as u8,
@@ -60,32 +61,44 @@ mod tests {
     }
 
     #[test]
-    fn grey_stays_grey_and_short_planes_do_not_panic() {
-        let y = [100u8; 16];
+    fn black_white_and_grey_use_the_limited_range() {
         let c = [128u8; 4];
         let mut out = Vec::new();
-        to_rgba(4, 4, p(&y, 4), p(&c, 2), p(&c, 2), &mut out);
-        assert!(out.chunks(4).all(|px| px == [100, 100, 100, 255]));
+        for (luma, want) in [(16u8, 0u8), (235, 255), (126, 128), (0, 0), (255, 255)] {
+            let y = [luma; 16];
+            to_rgba(4, 4, p(&y, 4), p(&c, 2), p(&c, 2), &mut out);
+            assert!(
+                out.chunks(4).all(|px| px == [want, want, want, 255]),
+                "Y {luma}: {:?}",
+                &out[..4]
+            );
+        }
         // Truncated chroma (driver quirk): grey, no panic.
+        let y = [126u8; 16];
         to_rgba(4, 4, p(&y, 4), p(&c[..1], 2), p(&c[..1], 2), &mut out);
+        assert!(out.chunks(4).all(|px| px == [128, 128, 128, 255]));
     }
 
     #[test]
-    fn red_is_red() {
-        // BT.709 full-range red: Y=54, Cb=99, Cr=255.
-        let mut out = Vec::new();
-        to_rgba(2, 2, p(&[54; 4], 2), p(&[99], 1), p(&[255], 1), &mut out);
-        assert!(
-            out[0] > 240 && out[1] < 20 && out[2] < 20,
-            "{:?}",
-            &out[..4]
-        );
+    fn primaries_are_bt601() {
+        for (yuv, want) in [
+            ([81u8, 90, 240], [255u8, 0, 0]),
+            ([145, 54, 34], [0, 255, 0]),
+            ([41, 240, 110], [0, 0, 255]),
+        ] {
+            let mut out = Vec::new();
+            let [y, u, v] = yuv;
+            to_rgba(2, 2, p(&[y; 4], 2), p(&[u], 1), p(&[v], 1), &mut out);
+            for (got, want) in out.iter().zip(want) {
+                assert!(got.abs_diff(want) <= 3, "{yuv:?}: {:?}", &out[..4]);
+            }
+        }
     }
 
     #[test]
     fn interleaved_chroma_uses_pixel_stride() {
         // NV12 view: U at even, V at odd bytes, pixel stride 2.
-        let uv = [99u8, 255];
+        let uv = [90u8, 240];
         let u = Plane {
             data: &uv,
             row_stride: 2,
@@ -97,7 +110,7 @@ mod tests {
             pixel_stride: 2,
         };
         let mut out = Vec::new();
-        to_rgba(2, 2, p(&[54; 4], 2), u, v, &mut out);
+        to_rgba(2, 2, p(&[81; 4], 2), u, v, &mut out);
         assert!(
             out[0] > 240 && out[1] < 20 && out[2] < 20,
             "{:?}",

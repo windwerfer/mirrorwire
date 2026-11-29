@@ -31,7 +31,7 @@ followed by a JSON body (`serde`, `tag = "type"`, `snake_case`). Bodies over
 
 | `type` | Direction | Fields |
 |---|---|---|
-| `hello` | viewer → presenter | `protocol` (u32, must equal `PROTOCOL_VERSION`, currently **12**; read first, §4), `name`, `pairing_code` (string or null), `display` (`{width, height, scale_milli}`: the viewer's screen in physical pixels and its scale factor ×1000, protocol 8; the presenter keeps it only if both sides are 1..=16384 and the scale is 0.25–8, and Extend mode sizes its virtual monitor from it) |
+| `hello` | viewer → presenter | `protocol` (u32, must equal `PROTOCOL_VERSION`, currently **14**; read first, §4), `name`, `pairing_code` (string or null), `display` (`{width, height, scale_milli}`: the viewer's screen in physical pixels and its scale factor ×1000, protocol 8; the presenter keeps it only if both sides are 1..=16384 and the scale is 0.25–8, and Extend mode sizes its virtual monitor from it) |
 | `rejected` | presenter → viewer | `reason` (shown to the user) |
 | `stream_info` | presenter → viewer | `width`, `height`, `fps`, `codec`, `encoder`, `bitrate_kbps`, `intra_refresh`, `cursor` (`separate` = §3a, `embedded` = in the video, `hidden`), `fec` (the presenter's FEC setting `off`/`auto`/`20%`, for display). Sent after `hello`, and **again** whenever it changes |
 | `request_keyframe` | viewer → presenter | `reason`. The presenter forces at most one keyframe per 2 × RTT (250 ms–1 s) per viewer and ignores requests in between. The viewer asks at once, then backs off 250 ms, 500 ms, 1 s, 1 s … until a keyframe arrives (`KeyframeBackoff`), so a lost keyframe is still replaced without a request storm; frames that arrive while it waits are still counted in `link_report`. The encoder drops a request that arrives when the previous frame sent was already an IDR (`Controls::take_keyframe_request`: no forced IDR directly after an IDR) |
@@ -92,6 +92,17 @@ to the decoder, counts as lost (keyframe request, §2), and is counted separatel
 HUD shows `CORRUPT FRAMES n (checksum mismatch)` and the loopback summary prints
 `checksum failures`. It should stay 0. Packets of one frame that disagree on `frame_crc` are
 treated as a layout mismatch and dropped.
+
+### Video colours (protocol 14)
+
+The H.264 pictures are 8-bit 4:2:0, **BT.601 matrix, limited range** (black Y 16, white Y 235),
+and every encoder says so in the SPS (VUI): `matrix_coefficients` 6 (SMPTE 170M),
+`video_full_range_flag` 0, `colour_primaries` 1 and `transfer_characteristics` 1 (BT.709).
+Hardware paths that choose the conversion themselves (Android's external texture) need the
+labels; without them the MTK tablet took HD video for BT.709. The viewers' own converters
+(swscale, `convert.rs`, the desktop and Android shaders, `yuv.rs`) always use BT.601 limited
+range. Tests: `colours_are_labelled_bt601_limited` in `mirrorwire-media/src/decode.rs`,
+`mirrorwire-android/src/yuv.rs`.
 
 ## 3a. Cursor as coordinates (`stream_info.cursor` = `separate`)
 

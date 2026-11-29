@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Breaking
+- Protocol version 14: the video's colours are defined as BT.601 limited range and labelled in
+  the stream. **Update the presenter, the desktop viewer and the Android viewer together.**
 - Protocol version 13: new `min_bitrate` control message. **Update the presenter, the desktop
   viewer and the Android viewer together**; a peer of another version is rejected with an
   "update both devices" message.
@@ -16,6 +18,12 @@
   line shows `viewer minimum N Mbit/s`.
 
 ### Fixed
+- **Wrong colours in the viewers** (owner report: washed out on the tablet). No encoder labelled
+  its BT.601 limited-range video, so Android's hardware path showed it as BT.709 (wrong hues).
+  x264, VAAPI, VideoToolbox and FilmCraft now label it, and VAAPI is asked for that conversion
+  explicitly. The desktop OpenGL renderer and Android's software-decoder and CPU paths assumed
+  BT.709 full range (black shown as dark grey, white as light grey); they now use BT.601 limited
+  range, like the default desktop renderer. This also applies to Miracast in the OpenGL renderer.
 - Pen mode: **a hovering pen now moves the presenter's cursor** (owner report: hover was not
   visible on the presenter). Cause: both viewers sent `pointer` messages only between pen down
   and pen up, so a pen in proximity with the tip up never left the viewer; on the Android viewer

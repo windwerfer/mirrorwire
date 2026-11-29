@@ -618,6 +618,101 @@ mod tests {
         }
     }
 
+    /// The video's colours are fixed (protocol.md §3): BT.601 limited range, and labelled as
+    /// such. Unlabelled HD video is shown as BT.709 by Android's hardware path (wrong hues).
+    fn check_colours(backend: EncoderBackend) {
+        use ffmpeg_next::color;
+        crate::init().unwrap();
+        let (w, h) = (640u32, 368u32);
+        // (R, G, B) and the BT.601 limited-range (Y, Cb, Cr) it must become.
+        let cases = [
+            ([0u8, 0, 0], [16i32, 128, 128]),
+            ([255, 255, 255], [235, 128, 128]),
+            ([128, 128, 128], [126, 128, 128]),
+            ([255, 0, 0], [81, 90, 240]),
+            ([0, 255, 0], [145, 54, 34]),
+            ([0, 0, 255], [41, 240, 110]),
+        ];
+        for (rgb, want) in cases {
+            let cfg = EncoderConfig {
+                width: w,
+                height: h,
+                backend,
+                bitrate_kbps: 20_000,
+                ..EncoderConfig::default()
+            };
+            let mut enc = match Encoder::new(cfg) {
+                Ok(e) => e,
+                Err(e) if backend == EncoderBackend::Vaapi => {
+                    eprintln!("SKIPPED: no VAAPI encoder on this machine ({e:#})");
+                    return;
+                }
+                Err(e) => panic!("{backend:?}: {e:#}"),
+            };
+            let mut raw = frame(0, w, h);
+            for px in raw.data.as_chunks_mut::<4>().0 {
+                *px = [rgb[2], rgb[1], rgb[0], 255];
+            }
+            let mut dec = Decoder::new(HwDecode::None).unwrap();
+            let mut checked = false;
+            for seq in 0..4u64 {
+                raw.seq = seq;
+                raw.capture_us = 1_000 + seq * 16_667;
+                for f in enc.encode(&raw, seq == 0).unwrap() {
+                    let Some(pic) = dec.decode(&f.data).unwrap() else {
+                        continue;
+                    };
+                    let what = format!("{} {rgb:?}", enc.name());
+                    assert_eq!(pic.color_space(), color::Space::SMPTE170M, "{what}");
+                    assert_eq!(pic.color_range(), color::Range::MPEG, "{what}");
+                    assert_eq!(pic.color_primaries(), color::Primaries::BT709, "{what}");
+                    assert_eq!(
+                        pic.color_transfer_characteristic(),
+                        color::TransferCharacteristic::BT709,
+                        "{what}"
+                    );
+                    let img = YuvImage::from_frame(pic).unwrap();
+                    let (cx, cy) = (w as usize / 4, h as usize / 4);
+                    let got = [
+                        img.y[cy * 2 * img.y_stride + cx * 2],
+                        img.u[cy * img.u_stride + cx],
+                        img.v[cy * img.v_stride + cx],
+                    ]
+                    .map(i32::from);
+                    for (g, e) in got.iter().zip(want) {
+                        assert!((g - e).abs() <= 3, "{what}: YCbCr {got:?}, want {want:?}");
+                    }
+                    let mut rgba = Vec::new();
+                    RgbaConverter::default()
+                        .convert_yuv(&img, &mut rgba)
+                        .unwrap();
+                    let i = (cy * 2 * w as usize + cx * 2) * 4;
+                    for (g, e) in rgba[i..i + 3].iter().zip(rgb) {
+                        assert!(g.abs_diff(e) <= 6, "{what}: shown as {:?}", &rgba[i..i + 3]);
+                    }
+                    checked = true;
+                }
+            }
+            assert!(checked, "{backend:?} gave no picture");
+        }
+    }
+
+    #[test]
+    fn x264_colours_are_labelled_bt601_limited() {
+        check_colours(EncoderBackend::X264);
+    }
+
+    #[test]
+    fn vaapi_colours_are_labelled_bt601_limited() {
+        check_colours(EncoderBackend::Vaapi);
+    }
+
+    #[cfg(feature = "filmcraft")]
+    #[test]
+    fn filmcraft_colours_are_labelled_bt601_limited() {
+        check_colours(EncoderBackend::Filmcraft);
+    }
+
     /// Network input is hostile (AGENTS.md §1.9): bit-flipped, truncated and random access
     /// units must give an error or nothing, never a panic, and the next keyframe must decode.
     #[test]

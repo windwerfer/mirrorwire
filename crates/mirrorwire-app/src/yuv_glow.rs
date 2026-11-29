@@ -243,7 +243,7 @@ void main() {
 }
 "#;
 
-// BT.709 full-range (desktop capture is typically full range).
+// BT.601 limited range (protocol.md §3), as the swscale path.
 const FRAG: &str = r#"#version 150
 in vec2 v_uv;
 out vec4 f_color;
@@ -259,11 +259,12 @@ void main() {
     } else {
         chroma = vec2(texture(u_u, v_uv).r, texture(u_v, v_uv).r);
     }
-    float cb = chroma.x - 0.5;
-    float cr = chroma.y - 0.5;
-    float r = y + 1.5748 * cr;
-    float g = y - 0.1873 * cb - 0.4681 * cr;
-    float b = y + 1.8556 * cb;
+    float l = 1.164384 * (y - 16.0 / 255.0);
+    float cb = chroma.x - 128.0 / 255.0;
+    float cr = chroma.y - 128.0 / 255.0;
+    float r = l + 1.596027 * cr;
+    float g = l - 0.391762 * cb - 0.812968 * cr;
+    float b = l + 2.017232 * cb;
     f_color = vec4(clamp(vec3(r, g, b), 0.0, 1.0), 1.0);
 }
 "#;

@@ -248,7 +248,7 @@ void main() {
     gl_FragColor = vec4(texture2D(u_tex, v_uv).rgb, 1.0);
 }";
 
-/// I420 planes (FilmCraft) → RGB: BT.709 full range, the same matrix as yuv.rs and the
+/// I420 planes (FilmCraft) → RGB: BT.601 limited range, the same matrix as yuv.rs and the
 /// desktop viewer's shader.
 const FRAGMENT_YUV: &str = "precision mediump float;
 varying vec2 v_uv;
@@ -256,10 +256,10 @@ uniform sampler2D u_y;
 uniform sampler2D u_u;
 uniform sampler2D u_v;
 void main() {
-    float y = texture2D(u_y, v_uv).r;
-    float cb = texture2D(u_u, v_uv).r - 0.5;
-    float cr = texture2D(u_v, v_uv).r - 0.5;
-    gl_FragColor = vec4(y + 1.5748 * cr, y - 0.1873 * cb - 0.4681 * cr, y + 1.8556 * cb, 1.0);
+    float l = 1.164384 * (texture2D(u_y, v_uv).r - 16.0 / 255.0);
+    float cb = texture2D(u_u, v_uv).r - 128.0 / 255.0;
+    float cr = texture2D(u_v, v_uv).r - 128.0 / 255.0;
+    gl_FragColor = vec4(l + 1.596027 * cr, l - 0.391762 * cb - 0.812968 * cr, l + 2.017232 * cb, 1.0);
 }";
 
 /// A picture waiting to be shown.

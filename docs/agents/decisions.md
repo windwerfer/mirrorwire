@@ -61,6 +61,17 @@ receiver/sender) would need revisiting if adopted.
 
 Newest first. Add an entry when the owner decides something non-obvious.
 
+- **2026-11-29 (video colours: BT.601 limited range, labelled; protocol 14):** owner report:
+  colours on the tablet look washed out. Measured on the TB336FU (test pattern, h264_vaapi
+  `shm+upload (vaapi-vpp)`, MediaCodec, GPU output, screenshots): black and white exact, hues
+  wrong (median RGB error 21.8 / 22.2), because the unlabelled BT.601 stream was shown as
+  BT.709; with the labels 2.5 / 2.5. The desktop GL shader and Android's own converters
+  assumed BT.709 full range (black shown as 16). Owner approved: keep BT.601 limited range,
+  label it in every encoder, use it in every converter. Rejected: converting to BT.709;
+  `scale_vaapi=out_color_matrix=bt709` did not change the picture on the Intel HD 520. Miracast
+  pictures share the desktop converters, so in the OpenGL renderer they now look as in the
+  wgpu one (BT.601 limited range); a source that sends other colours is not handled.
+
 - **2026-11-25 (RemoteDesktop persistence only via SelectDevices; pen permission UI):** owner
   report: turning on the viewer's pen on a running KDE presenter left the stream frozen. The
   log (11:18–11:20) showed the combined capture + input session and all four pen attempts

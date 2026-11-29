@@ -46,6 +46,11 @@ line `fps, Mbit/s, rtt, ms mean/p95/max: …stages…`.
   starving static desktop content. Desktop text needs roughly 20–50 Mbit/s at 1080p.
 - **4:2:0 chroma** softens coloured text even at high bitrate (H.264 limit; 4:4:4 is a
   possible future option where the hardware supports it).
+- **Wrong hues or washed-out colours:** the stream is BT.601 limited range and labelled so
+  (protocol.md §3). Black shown as dark grey = a converter that assumes full range; shifted
+  hues with correct black and white = BT.709 instead of BT.601. Measure before blaming the
+  panel: `present --source test` has pure white and black, and an `adb exec-out screencap -p`
+  shows the pixels before the panel.
 - Window smaller/larger than the stream: viewer scaling. Compare in fullscreen (`F`).
 
 ## Lag
