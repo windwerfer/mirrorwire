@@ -252,17 +252,12 @@ impl MirrorApp {
         let mut toggle_pen = corner.pen_clicked;
         let mut chosen_mode = None;
         leave |= corner.disconnect_clicked;
-        let mut toggle_hide = false;
         let mut pen_mode = self.pen_mode;
         let (mut wacom, mut remote_only) = (
             self.view_mode == ViewMode::Pen,
             self.view_mode == ViewMode::Remote,
         );
-        let (mut show_stats, mut powerpoint, mut hidden) = (
-            self.overlay.show_stats,
-            self.overlay.powerpoint,
-            self.overlay.hidden,
-        );
+        let (mut show_stats, mut powerpoint) = (self.overlay.show_stats, self.overlay.powerpoint);
         let (mut pixel_exact, mut fullscreen) = (self.pixel_exact, self.fullscreen);
         let mut min_bitrate = self.min_bitrate_kbps;
         let mut save_min_bitrate = false;
@@ -279,7 +274,6 @@ impl MirrorApp {
                 toggle_remote |= ui
                     .checkbox(&mut powerpoint, "PowerPoint mode (R)")
                     .changed();
-                toggle_hide |= ui.checkbox(&mut hidden, "Hide").changed();
                 toggle_stats |= ui
                     .checkbox(&mut show_stats, "Show statistics (S)")
                     .changed();
@@ -342,17 +336,11 @@ impl MirrorApp {
                 self.set_pen(!self.pen_mode, &status);
             }
         }
-        if toggle_hide {
-            self.overlay.hidden = !self.overlay.hidden;
-        }
         if toggle_remote {
             self.overlay.powerpoint = !self.overlay.powerpoint;
-            // Turning a part on (key or menu) while hidden shows the overlay again.
-            self.overlay.hidden &= !self.overlay.powerpoint;
         }
         if toggle_stats {
             self.overlay.show_stats = !self.overlay.show_stats;
-            self.overlay.hidden &= !self.overlay.show_stats;
             self.overlay_note = mirrorwire_net::settings::save_show_stats(
                 &self.config_dir,
                 self.overlay.show_stats,

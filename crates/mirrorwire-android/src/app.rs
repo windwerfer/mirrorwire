@@ -592,7 +592,6 @@ impl ViewerApp {
                 let text = |t: &str| egui::RichText::new(t).size(20.0);
                 toggle_pen |= ui.checkbox(&mut pen_mode, text("Pen")).changed();
                 ui.checkbox(&mut overlay.powerpoint, text("PowerPoint mode"));
-                ui.checkbox(&mut overlay.hidden, text("Hide"));
                 stats_changed = ui
                     .checkbox(&mut overlay.show_stats, text("Show statistics"))
                     .changed();

@@ -17,6 +17,10 @@
   0.4 Mbit/s was sent. Saved in `settings.json` (`min_bitrate_kbps`); the presenter's bitrate
   line shows `viewer minimum N Mbit/s`.
 
+### Changed
+- Viewer ☰ menu: **Hide** removed (owner request); Show statistics and PowerPoint mode switch
+  the two overlay parts. A tap on the video in the Android viewer still hides and shows them.
+
 ### Fixed
 - **Wrong colours in the viewers** (owner report: washed out on the tablet). No encoder labelled
   its BT.601 limited-range video, so Android's hardware path showed it as BT.709 (wrong hues).

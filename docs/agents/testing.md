@@ -610,9 +610,10 @@ screen**, not logs. So:
   connection status and stats overlay (`S`, or Show statistics in the ☰ menu; saved, on
   by default).
 - Viewer menu (branch `viewer-menu`), not run on hardware yet: on the tablet and the
-  desktop viewer, the corner shows ☰ / pen / disconnect also after Hide; Show statistics
-  off survives a restart; Hide leaves it unchanged; the tap that closes the menu neither
-  hides the overlay nor draws on the presenter in pen mode.
+  desktop viewer, the corner always shows ☰ / pen / disconnect, on the tablet also after a
+  tap on the video hid the overlay (the menu has no Hide); Show statistics off survives a
+  restart and that tap leaves it unchanged; the tap that closes the menu neither hides the
+  overlay nor draws on the presenter in pen mode.
 - Error messages say what to do ("No answer from 192.168.1.20:47800 (UDP). … On Fedora:
   sudo firewall-cmd --add-port=47800/udp"), not just what failed.
 - Ask for exactly what you need ("press S and photograph the top-left corner").

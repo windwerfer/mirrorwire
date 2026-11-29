@@ -17,9 +17,10 @@ pub const MARGIN: f32 = 8.0;
 /// Width the corner column takes, including its margins: keep the stats text left of it.
 pub const COLUMN_WIDTH: f32 = BUTTON + 2.0 * MARGIN;
 
-/// What the overlay over the video shows. `hidden` is the menu's "Hide": it hides the stats
-/// HUD and the PowerPoint bar but never the corner icons, and it does not change the saved
-/// `show_stats` choice.
+/// What the overlay over the video shows. `hidden` is the Android viewer's tap on the video: it
+/// hides the stats HUD and the PowerPoint bar but never the corner icons, and it does not
+/// change the saved choices. (The menu's "Hide" is gone: Show statistics and PowerPoint mode
+/// do the same, one each.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Overlay {
     pub hidden: bool,
