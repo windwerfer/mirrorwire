@@ -126,7 +126,7 @@ macOS: `~/Library/Application Support/mirrorwire`), overridable with `--config-d
 | `paired_viewers.json` | presenter | fingerprints and names of viewers that showed the pairing code |
 | `portal_restore_token` | presenter (Linux) | ScreenCast restore token, so the share dialog appears once |
 | `portal_restore_token_input`, `portal_restore_token_extend_input`, `remote-desktop.token` | presenter (Linux) | RemoteDesktop restore tokens (screen + pen/keys permission). The start screen's pencil is green while one exists; "Forget the pen and keys permission" deletes them |
-| `settings.json` | presenter, viewer | Saved UDP port from the start-screen field (overridden by `--port` or `MIRRORWIRE_PORT` for one run), the presenter's capture and pen-pressure choices, and the viewer's `show_stats` (on unless `"off"`; the Android viewer keeps its own in the app data dir). |
+| `settings.json` | presenter, viewer | Saved UDP port from the start-screen field (overridden by `--port` or `MIRRORWIRE_PORT` for one run), the presenter's capture and pen-pressure choices, and the viewer's menu choices: `show_stats` (on unless `"off"`), `min_bitrate_kbps`, `powerpoint` (default on for Android, off for the desktop), and desktop only `pixel_exact` and `fullscreen` (off unless `"on"`). Pen and the no-video modes are never saved. The Android viewer keeps its own file in the app data dir. |
 
 Deleting the directory resets identity and pairings; viewers then see a new fingerprint.
 

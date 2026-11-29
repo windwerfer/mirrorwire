@@ -127,6 +127,11 @@ impl ViewerApp {
         };
         let show_stats = mirrorwire_net::settings::show_stats_saved(&data_dir);
         let min_bitrate_kbps = mirrorwire_net::settings::min_bitrate_saved(&data_dir);
+        let powerpoint = mirrorwire_net::settings::viewer_choice_saved(
+            &data_dir,
+            mirrorwire_net::settings::ViewerChoice::PowerPoint,
+            true,
+        );
         let (browser, browse_error) = {
             let _guard = runtime.enter();
             match Browser::start() {
@@ -153,7 +158,7 @@ impl ViewerApp {
             overlay: chrome::Overlay {
                 hidden: false,
                 show_stats,
-                powerpoint: true,
+                powerpoint,
             },
             overlay_note: None,
             pen_mode: false,
@@ -577,6 +582,7 @@ impl ViewerApp {
         );
         let mut overlay = self.overlay;
         let mut stats_changed = false;
+        let mut powerpoint_changed = false;
         let mut min_bitrate = self.min_bitrate_kbps;
         let mut save_min_bitrate = false;
         let min_bitrate_max =
@@ -591,7 +597,9 @@ impl ViewerApp {
                 ui.style_mut().spacing.icon_width = 24.0;
                 let text = |t: &str| egui::RichText::new(t).size(20.0);
                 toggle_pen |= ui.checkbox(&mut pen_mode, text("Pen")).changed();
-                ui.checkbox(&mut overlay.powerpoint, text("PowerPoint mode"));
+                powerpoint_changed = ui
+                    .checkbox(&mut overlay.powerpoint, text("PowerPoint mode"))
+                    .changed();
                 stats_changed = ui
                     .checkbox(&mut overlay.show_stats, text("Show statistics"))
                     .changed();
@@ -651,6 +659,18 @@ impl ViewerApp {
                         tracing::warn!("saving Minimum bitrate: {e:#}");
                         format!("Could not save this choice: {e:#}")
                     });
+        }
+        if powerpoint_changed {
+            self.overlay_note = mirrorwire_net::settings::save_viewer_choice(
+                &self.data_dir,
+                mirrorwire_net::settings::ViewerChoice::PowerPoint,
+                overlay.powerpoint,
+            )
+            .err()
+            .map(|e| {
+                tracing::warn!("saving PowerPoint mode: {e:#}");
+                format!("Could not save this choice: {e:#}")
+            });
         }
         if stats_changed {
             self.overlay_note =

@@ -47,6 +47,37 @@ pub struct Settings {
     /// Missing or 0 means automatic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_bitrate_kbps: Option<u32>,
+    /// Viewer ☰ "PowerPoint mode" (the remote-key row), `on` or `off`. Missing or unreadable:
+    /// the platform's default (on for Android, off for the desktop).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub powerpoint: Option<String>,
+    /// Desktop viewer ☰ "1:1 pixel-exact display", `on` or `off`. Off when missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixel_exact: Option<String>,
+    /// Desktop viewer ☰ "Fullscreen" (entered when the video starts), `on` or `off`. Off when
+    /// missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fullscreen: Option<String>,
+}
+
+/// A viewer ☰ menu choice kept for the next start ([`viewer_choice_saved`]). Pen and the
+/// no-video modes are not among them on purpose: they act on the presenter (a tap clicks
+/// there, video stops), so every start begins without them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewerChoice {
+    PowerPoint,
+    PixelExact,
+    Fullscreen,
+}
+
+impl ViewerChoice {
+    fn slot(self, s: &mut Settings) -> &mut Option<String> {
+        match self {
+            Self::PowerPoint => &mut s.powerpoint,
+            Self::PixelExact => &mut s.pixel_exact,
+            Self::Fullscreen => &mut s.fullscreen,
+        }
+    }
 }
 
 impl Settings {
@@ -154,6 +185,27 @@ pub fn save_show_stats(config_dir: &Path, on: bool) -> Result<()> {
         return Ok(());
     }
     settings.show_stats = Some(value.to_owned());
+    settings.save(config_dir)
+}
+
+/// A saved viewer choice: `on`/`off`, or `default` when missing or unreadable.
+pub fn viewer_choice_saved(config_dir: &Path, choice: ViewerChoice, default: bool) -> bool {
+    match choice.slot(&mut Settings::load(config_dir)).as_deref() {
+        Some("on") => true,
+        Some("off") => false,
+        _ => default,
+    }
+}
+
+/// Persist a viewer choice, keeping every other setting.
+pub fn save_viewer_choice(config_dir: &Path, choice: ViewerChoice, on: bool) -> Result<()> {
+    let mut settings = Settings::load(config_dir);
+    let value = if on { "on" } else { "off" };
+    let slot = choice.slot(&mut settings);
+    if slot.as_deref() == Some(value) {
+        return Ok(());
+    }
+    *slot = Some(value.to_owned());
     settings.save(config_dir)
 }
 
@@ -281,6 +333,9 @@ mod tests {
             filmcraft_encoder: Some("on".into()),
             show_stats: Some("off".into()),
             min_bitrate_kbps: Some(12_000),
+            powerpoint: Some("on".into()),
+            pixel_exact: Some("off".into()),
+            fullscreen: Some("on".into()),
         };
         settings.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), settings);
@@ -352,6 +407,28 @@ mod tests {
         assert!(!filmcraft_encoder_saved(&dir));
         std::fs::write(Settings::path(&dir), b"{not json").unwrap();
         assert!(!filmcraft_encoder_saved(&dir));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn viewer_choices_keep_their_default_until_saved() {
+        let dir = temp_dir();
+        use ViewerChoice::*;
+        assert!(viewer_choice_saved(&dir, PowerPoint, true));
+        assert!(!viewer_choice_saved(&dir, PowerPoint, false));
+        save_min_bitrate(&dir, 9_000).unwrap();
+        save_viewer_choice(&dir, PowerPoint, false).unwrap();
+        save_viewer_choice(&dir, PixelExact, true).unwrap();
+        save_viewer_choice(&dir, Fullscreen, true).unwrap();
+        assert!(!viewer_choice_saved(&dir, PowerPoint, true));
+        assert!(viewer_choice_saved(&dir, PixelExact, false));
+        assert!(viewer_choice_saved(&dir, Fullscreen, false));
+        assert_eq!(min_bitrate_saved(&dir), 9_000, "other settings survive");
+        save_viewer_choice(&dir, Fullscreen, false).unwrap();
+        assert!(!viewer_choice_saved(&dir, Fullscreen, true));
+        // Junk means the default, never a crash.
+        std::fs::write(Settings::path(&dir), r#"{"powerpoint": "maybe"}"#).unwrap();
+        assert!(viewer_choice_saved(&dir, PowerPoint, true));
         std::fs::remove_dir_all(&dir).ok();
     }
 

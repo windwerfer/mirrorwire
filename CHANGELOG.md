@@ -16,6 +16,11 @@
   cut again every few seconds on a small Wi-Fi queue (mean ~20 ms, max 50–140 ms) while only
   0.4 Mbit/s was sent. Saved in `settings.json` (`min_bitrate_kbps`); the presenter's bitrate
   line shows `viewer minimum N Mbit/s`.
+- Viewer ☰ menu: **PowerPoint mode, 1:1 pixel-exact display and Fullscreen are remembered**
+  for the next start (`settings.json`: `powerpoint`, `pixel_exact`, `fullscreen`; the
+  Android viewer has PowerPoint mode only), like Show statistics and Minimum bitrate (owner
+  report: menu choices were lost on restart). Pen and the two no-video modes are not saved on
+  purpose: they act on the presenter.
 
 ### Changed
 - Viewer ☰ menu: **Hide** removed (owner request); Show statistics and PowerPoint mode switch

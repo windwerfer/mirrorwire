@@ -336,8 +336,10 @@ impl MirrorApp {
                 self.set_pen(!self.pen_mode, &status);
             }
         }
+        use mirrorwire_net::settings::ViewerChoice;
         if toggle_remote {
             self.overlay.powerpoint = !self.overlay.powerpoint;
+            self.save_choice(ViewerChoice::PowerPoint, self.overlay.powerpoint);
         }
         if toggle_stats {
             self.overlay.show_stats = !self.overlay.show_stats;
@@ -353,10 +355,12 @@ impl MirrorApp {
         }
         if toggle_1to1 {
             self.pixel_exact = !self.pixel_exact;
+            self.save_choice(ViewerChoice::PixelExact, self.pixel_exact);
         }
         if toggle_fs {
             self.fullscreen = !self.fullscreen;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            self.save_choice(ViewerChoice::Fullscreen, self.fullscreen);
         }
         let failed = status.error.clone();
         if leave || failed.is_some() && self.has_picture() && !status.connected {

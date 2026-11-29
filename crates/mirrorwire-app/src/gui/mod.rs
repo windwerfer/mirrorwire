@@ -179,6 +179,9 @@ pub fn run(
                     !HAS_FFMPEG || mirrorwire_net::settings::filmcraft_encoder_saved(&config_dir);
                 let show_stats = mirrorwire_net::settings::show_stats_saved(&config_dir);
                 let min_bitrate_kbps = mirrorwire_net::settings::min_bitrate_saved(&config_dir);
+                use mirrorwire_net::settings::{viewer_choice_saved, ViewerChoice};
+                let powerpoint = viewer_choice_saved(&config_dir, ViewerChoice::PowerPoint, false);
+                let pixel_exact = viewer_choice_saved(&config_dir, ViewerChoice::PixelExact, false);
                 let mut app = MirrorApp {
                     identity,
                     runtime: handle,
@@ -200,7 +203,7 @@ pub fn run(
                     overlay: chrome::Overlay {
                         hidden: false,
                         show_stats,
-                        powerpoint: false,
+                        powerpoint,
                     },
                     overlay_note: None,
                     pen_mode: false,
@@ -223,7 +226,7 @@ pub fn run(
                     log,
                     last_target: None,
                     present_port,
-                    pixel_exact: false,
+                    pixel_exact,
                     yuv: None,
                     yuv_gpu: Arc::new(Mutex::new(None)),
                     copy_note: None,
@@ -384,6 +387,30 @@ enum ViewMode {
 }
 
 impl MirrorApp {
+    /// Save a ☰ menu choice for the next start; a failure shows in the menu.
+    fn save_choice(&mut self, choice: mirrorwire_net::settings::ViewerChoice, on: bool) {
+        self.overlay_note =
+            mirrorwire_net::settings::save_viewer_choice(&self.config_dir, choice, on)
+                .err()
+                .map(|e| {
+                    tracing::warn!("saving {choice:?}: {e:#}");
+                    format!("Could not save this choice: {e:#}")
+                });
+    }
+
+    /// When a video starts: the saved Show statistics, and a saved Fullscreen (leaving the
+    /// video ends fullscreen without changing what is saved).
+    fn restore_video_choices(&mut self, ctx: &egui::Context) {
+        use mirrorwire_net::settings::{show_stats_saved, viewer_choice_saved, ViewerChoice};
+        self.overlay.show_stats = show_stats_saved(&self.config_dir);
+        if !self.fullscreen
+            && viewer_choice_saved(&self.config_dir, ViewerChoice::Fullscreen, false)
+        {
+            self.fullscreen = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        }
+    }
+
     fn connect(&mut self, ctx: &egui::Context, target: ConnectInfo) {
         let repaint = ctx.clone();
         self.video_paused_sent = None;
@@ -393,7 +420,7 @@ impl MirrorApp {
         self.texture = None;
         self.yuv = None;
         self.cursor_tex = None;
-        self.overlay.show_stats = mirrorwire_net::settings::show_stats_saved(&self.config_dir);
+        self.restore_video_choices(ctx);
         self.last_target = Some(target.clone());
         self.watching = Some(viewer::spawn(
             &self.runtime,
@@ -432,7 +459,7 @@ impl MirrorApp {
         self.texture = None;
         self.yuv = None;
         self.cursor_tex = None;
-        self.overlay.show_stats = mirrorwire_net::settings::show_stats_saved(&self.config_dir);
+        self.restore_video_choices(ctx);
         self.last_target = None;
         self.miracast = Some(peer.clone());
         self.miracast_name_help = false;
@@ -826,7 +853,15 @@ impl MirrorApp {
             &mut self.hwdec,
             "Hardware decoding (VideoToolbox / VAAPI, software fallback)",
         );
-        ui.checkbox(&mut self.pixel_exact, "1:1 pixel-exact display (no scale)");
+        if ui
+            .checkbox(&mut self.pixel_exact, "1:1 pixel-exact display (no scale)")
+            .changed()
+        {
+            self.save_choice(
+                mirrorwire_net::settings::ViewerChoice::PixelExact,
+                self.pixel_exact,
+            );
+        }
         ui.weak("On macOS, VideoToolbox is the default. An older GPU (HD 6770M on OCLP) may not decode H.264; the viewer then uses a tuned software decoder and shows which one is active.");
         if let Some(target) = chosen {
             self.connect(ui.ctx(), target);

@@ -614,6 +614,9 @@ screen**, not logs. So:
   tap on the video hid the overlay (the menu has no Hide); Show statistics off survives a
   restart and that tap leaves it unchanged; the tap that closes the menu neither hides the
   overlay nor draws on the presenter in pen mode.
+- Remembered menu choices, not run on hardware yet: PowerPoint mode (both viewers), 1:1 and
+  Fullscreen (desktop) survive a restart; Fullscreen starts with the next video; Pen and the
+  no-video modes start off.
 - Error messages say what to do ("No answer from 192.168.1.20:47800 (UDP). … On Fedora:
   sudo firewall-cmd --add-port=47800/udp"), not just what failed.
 - Ask for exactly what you need ("press S and photograph the top-left corner").
