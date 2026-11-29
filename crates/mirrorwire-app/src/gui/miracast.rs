@@ -105,7 +105,7 @@ fn sink_name_ui(app: &mut MirrorApp, ui: &mut egui::Ui, line: Option<&(String, b
         return;
     }
     let toggle = ui
-        .add(egui::Button::new(format!("{text}  ℹ")).frame(false))
+        .add(egui::Button::new(format!("{text}  (?)")).frame(false))
         .on_hover_text("Why is there no name?");
     if toggle.clicked() {
         app.miracast_name_help = !app.miracast_name_help;

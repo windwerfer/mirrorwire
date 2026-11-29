@@ -148,7 +148,7 @@ pub fn run(
     let allow_fallback = !matches!(renderer, RendererChoice::Gl);
 
     tracing::info!(
-        "GUI renderer preference: {:?} (YUV→RGB on the CPU via swscale; OpenGL default on macOS x86_64)",
+        "GUI renderer preference: {:?} (YUV->RGB on the CPU via swscale; OpenGL default on macOS x86_64)",
         renderer
     );
 
@@ -625,9 +625,16 @@ impl MirrorApp {
         } else {
             "Pen and keys: the desktop will ask. Click for details."
         };
-        let button = egui::Button::new(egui::RichText::new("✏").size(20.0).color(color))
-            .selected(self.pen_rights_open);
-        if ui.put(rect, button).on_hover_text(hover).clicked() {
+        // A painted pencil (chrome's Pen icon): egui's built-in fonts have no ✏ (U+270F), so a
+        // text ✏ showed as an empty box.
+        let response = ui.put(rect, egui::Button::new("").selected(self.pen_rights_open));
+        chrome::paint_icon(
+            ui.painter(),
+            rect.shrink(size.x * 0.25),
+            chrome::Icon::Pen,
+            color,
+        );
+        if response.on_hover_text(hover).clicked() {
             self.pen_rights_open = !self.pen_rights_open;
             self.pen_rights_note = None;
         }
@@ -649,7 +656,7 @@ impl MirrorApp {
             if remembered {
                 ui.colored_label(
                     egui::Color32::from_rgb(0, 180, 80),
-                    "✏ Pen and keys: permission remembered",
+                    "Pen and keys: permission remembered",
                 );
                 ui.label(
                     "Your desktop saved the permission (\"Allow restoring\" in KDE's dialog). \
@@ -657,12 +664,12 @@ impl MirrorApp {
                      the viewer's pen and remote keys work right away.",
                 );
             } else {
-                ui.strong("✏ Pen and keys: not remembered");
+                ui.strong("Pen and keys: not remembered");
                 ui.label(
                     "The presenter starts with screen sharing only. When the viewer switches \
                      its pen on, the desktop asks to allow pointer and keyboard input (the \
                      picture pauses for a moment). Tick \"Allow restoring\" (KDE) there, so it \
-                     is not asked again; this ✏ then turns green.",
+                     is not asked again; the pencil next to Presenter then turns green.",
                 );
             }
             ui.add_space(4.0);

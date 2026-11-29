@@ -24,6 +24,11 @@
   explicitly. The desktop OpenGL renderer and Android's software-decoder and CPU paths assumed
   BT.709 full range (black shown as dark grey, white as light grey); they now use BT.601 limited
   range, like the default desktop renderer. This also applies to Miracast in the OpenGL renderer.
+- **Symbols drawn as empty boxes** (owner report: the "settings icon" next to the Presenter
+  button). The GUI only has egui's built-in fonts, which lack ✏, ✓, ✗, →, ℹ and ⌫. The pencil
+  next to Presenter and the connect-step check/cross marks are now painted shapes; the rest is
+  text (`›`, `->`, `(?)`, `Del`). A unit test checks every non-ASCII character in the desktop
+  and Android GUI code against those fonts.
 - Pen mode: **a hovering pen now moves the presenter's cursor** (owner report: hover was not
   visible on the presenter). Cause: both viewers sent `pointer` messages only between pen down
   and pen up, so a pen in proximity with the tip up never left the viewer; on the Android viewer

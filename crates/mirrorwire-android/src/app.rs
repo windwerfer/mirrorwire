@@ -362,13 +362,18 @@ impl ViewerApp {
         ui.heading(format!("Connecting to {}…", self.target_name));
         let progress = status.trace.snapshot();
         for step in &progress.steps {
-            let mark = match step.state {
-                mirrorwire_net::diag::StepState::Pending => "·",
-                mirrorwire_net::diag::StepState::Active => "…",
-                mirrorwire_net::diag::StepState::Ok => "✓",
-                mirrorwire_net::diag::StepState::Failed => "✗",
-            };
-            ui.label(format!("{mark} {}  {}", step.id.label(), step.detail));
+            use mirrorwire_net::diag::StepState;
+            ui.horizontal(|ui| {
+                match step.state {
+                    StepState::Pending => drop(ui.label("·")),
+                    StepState::Active => drop(ui.label("…")),
+                    StepState::Ok => {
+                        chrome::step_mark(ui, true, egui::Color32::from_rgb(0, 180, 80))
+                    }
+                    StepState::Failed => chrome::step_mark(ui, false, egui::Color32::LIGHT_RED),
+                }
+                ui.label(format!("{}  {}", step.id.label(), step.detail));
+            });
         }
         if let Some(err) = &status.error {
             ui.colored_label(egui::Color32::LIGHT_RED, err);
@@ -891,7 +896,8 @@ fn keypad(ui: &mut egui::Ui, code: &mut String) {
                 ["1", "2", "3"],
                 ["4", "5", "6"],
                 ["7", "8", "9"],
-                ["⌫", "0", "C"],
+                // "Del", not ⌫: egui's built-in fonts have no ⌫ (it showed as a box).
+                ["Del", "0", "C"],
             ] {
                 for key in row {
                     if ui
@@ -899,7 +905,7 @@ fn keypad(ui: &mut egui::Ui, code: &mut String) {
                         .clicked()
                     {
                         match key {
-                            "⌫" => {
+                            "Del" => {
                                 code.pop();
                             }
                             "C" => code.clear(),
@@ -961,7 +967,7 @@ fn pen_surface(ui: &egui::Ui, area: egui::Rect, status: &session::Status) -> Opt
         surface.center_bottom() + egui::vec2(0.0, 22.0),
         egui::Align2::CENTER_CENTER,
         format!(
-            "✏ Wacom pen: this area is the presenter's screen ({}x{}). No video is sent.",
+            "Wacom pen: this area is the presenter's screen ({}x{}). No video is sent.",
             stream.width, stream.height
         ),
         egui::FontId::proportional(15.0),

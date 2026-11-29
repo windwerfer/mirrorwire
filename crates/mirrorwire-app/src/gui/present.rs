@@ -192,7 +192,7 @@ impl MirrorApp {
                                 match target {
                                     Some((w, h)) => {
                                         ui.weak(format!(
-                                            "Extend: target size {w}x{h}{}. Encoding is capped to this size. The virtual monitor keeps the desktop's default size; set {w}x{h} for it in System Settings → Display.",
+                                            "Extend: target size {w}x{h}{}. Encoding is capped to this size. The virtual monitor keeps the desktop's default size; set {w}x{h} for it in System Settings › Display.",
                                             if cap.prefs.extend_size == ExtendSize::Auto { " (the viewer's display)" } else { "" }
                                         ));
                                     }
@@ -210,7 +210,7 @@ impl MirrorApp {
                             ui.weak(fec_status_line(&cap.fec, status.viewer_connected));
                             if hud.capture_w > 0 {
                                 ui.weak(format!(
-                                    "Capture {}x{}  →  encode {}x{}  ·  source {:.1} fps (+{:.1} repeats/s)  ·  map/pack {:.1} ms  convert {:.1} ms  upload {:.1} ms  encode {:.1} ms (avg {:.1} ms)",
+                                    "Capture {}x{}  ->  encode {}x{}  ·  source {:.1} fps (+{:.1} repeats/s)  ·  map/pack {:.1} ms  convert {:.1} ms  upload {:.1} ms  encode {:.1} ms (avg {:.1} ms)",
                                     hud.capture_w,
                                     hud.capture_h,
                                     status.settings.width,
@@ -252,7 +252,7 @@ impl MirrorApp {
 /// Shown while the desktop asks whether the viewer's pen may control the pointer (the viewer
 /// switched its pen on; the capture reopens with input). Closes by itself once answered.
 fn pen_permission_dialog(ctx: &egui::Context) {
-    egui::Window::new("✏ The viewer switched on the pen")
+    egui::Window::new("The viewer switched on the pen")
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
@@ -263,7 +263,7 @@ fn pen_permission_dialog(ctx: &egui::Context) {
             );
             ui.label(
                 "Tick \"Allow restoring\" (KDE) or \"Remember\" there, so it is not asked again: \
-                 the next presenter start then includes the pen without a dialog, and the ✏ \
+                 the next presenter start then includes the pen without a dialog, and the pencil \
                  next to the Presenter button on the start screen turns green.",
             );
             ui.weak("The picture pauses for a moment while the capture reopens.");

@@ -86,7 +86,7 @@ pub(super) fn pen_pressure_ui(
                 ui.weak(
                     "With more than one screen, choose the shared screen for \
                      \"MirrorWire virtual pen\" in the desktop's tablet settings \
-                     (KDE: System Settings → Drawing Tablet).",
+                     (KDE: System Settings › Drawing Tablet).",
                 );
             }
             if let Some(note) = &status.pen_note {

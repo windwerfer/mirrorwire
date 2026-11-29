@@ -162,6 +162,26 @@ pub fn min_bitrate_slider(
     }
 }
 
+/// The mark in front of a connect step: a painted check (done) or cross (failed). egui's
+/// built-in fonts have no ✓/✗, so text marks showed as empty boxes.
+pub fn step_mark(ui: &mut egui::Ui, ok: bool, color: egui::Color32) {
+    let side = ui.text_style_height(&egui::TextStyle::Body);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+    let r = rect.shrink(side * 0.15);
+    let p = |x: f32, y: f32| r.min + egui::vec2(x * r.width(), y * r.height());
+    let stroke = egui::Stroke::new((side * 0.12).max(1.5), color);
+    let painter = ui.painter();
+    if ok {
+        painter.add(egui::Shape::line(
+            vec![p(0.0, 0.55), p(0.38, 0.9), p(1.0, 0.1)],
+            stroke,
+        ));
+    } else {
+        painter.line_segment([p(0.1, 0.1), p(0.9, 0.9)], stroke);
+        painter.line_segment([p(0.9, 0.1), p(0.1, 0.9)], stroke);
+    }
+}
+
 /// One square icon button over the video, with an accessible name and a tooltip.
 pub fn icon_button(
     ui: &mut egui::Ui,

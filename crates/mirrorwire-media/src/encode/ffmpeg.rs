@@ -302,7 +302,7 @@ impl FfmpegEncoder {
                 }
                 Err(e) => {
                     tracing::info!(
-                        "VAAPI VPP (hwupload/scale_vaapi) unavailable ({e:#}); using CPU BGRx→NV12"
+                        "VAAPI VPP (hwupload/scale_vaapi) unavailable ({e:#}); using CPU BGRx->NV12"
                     );
                     conversion = path::SHM_CPU_UPLOAD;
                 }
@@ -506,7 +506,7 @@ impl FfmpegEncoder {
                 out_h,
             )?;
             tracing::info!(
-                "DMA-BUF import: {:?} {}x{} modifier {:#x} → VAAPI VPP → nv12 {out_w}x{out_h}",
+                "DMA-BUF import: {:?} {}x{} modifier {:#x} -> VAAPI VPP -> nv12 {out_w}x{out_h}",
                 raw.format,
                 raw.width,
                 raw.height,
@@ -608,7 +608,7 @@ impl FfmpegEncoder {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     tracing::warn!(
-                        "VAAPI VPP convert failed ({e:#}); falling back to CPU BGRx→NV12 for this session"
+                        "VAAPI VPP convert failed ({e:#}); falling back to CPU BGRx->NV12 for this session"
                     );
                     self.fallback_note = Some(format!("VPP off: {e:#}"));
                     self.conversion = path::SHM_CPU_UPLOAD;
@@ -648,7 +648,7 @@ impl FfmpegEncoder {
                 *vpp = Some(built);
             }
             tracing::info!(
-                "VAAPI VPP: {} {}x{} → nv12 {out_w}x{out_h}",
+                "VAAPI VPP: {} {}x{} -> nv12 {out_w}x{out_h}",
                 format_pixel(pix),
                 raw.width,
                 raw.height
@@ -731,7 +731,7 @@ impl FfmpegEncoder {
             )?;
             if !same {
                 tracing::info!(
-                    "CPU scale {}x{} → {}x{} (LANCZOS); prefer omitting --size to keep the native capture size",
+                    "CPU scale {}x{} -> {}x{} (LANCZOS); prefer omitting --size to keep the native capture size",
                     raw.width,
                     raw.height,
                     self.config.width,

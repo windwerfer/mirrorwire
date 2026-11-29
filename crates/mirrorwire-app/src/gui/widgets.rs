@@ -31,14 +31,15 @@ pub(super) fn qr_color_image(uri: &str) -> Result<egui::ColorImage> {
 }
 
 pub(super) fn step_row(ui: &mut egui::Ui, step: &ConnectStep) {
-    let (mark, color) = match step.state {
-        StepState::Pending => ("·", egui::Color32::GRAY),
-        StepState::Active => ("…", egui::Color32::from_rgb(230, 180, 40)),
-        StepState::Ok => ("✓", egui::Color32::from_rgb(0, 180, 80)),
-        StepState::Failed => ("✗", egui::Color32::LIGHT_RED),
-    };
     ui.horizontal(|ui| {
-        ui.colored_label(color, mark);
+        match step.state {
+            StepState::Pending => drop(ui.colored_label(egui::Color32::GRAY, "·")),
+            StepState::Active => drop(ui.colored_label(egui::Color32::from_rgb(230, 180, 40), "…")),
+            StepState::Ok => {
+                super::chrome::step_mark(ui, true, egui::Color32::from_rgb(0, 180, 80))
+            }
+            StepState::Failed => super::chrome::step_mark(ui, false, egui::Color32::LIGHT_RED),
+        }
         ui.monospace(step.at.clone().unwrap_or_else(|| "        ".into()));
         ui.strong(step.id.label());
         if !step.detail.is_empty() {

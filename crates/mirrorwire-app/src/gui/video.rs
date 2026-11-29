@@ -555,7 +555,7 @@ fn pen_surface(
     painter.text(
         surface.center_bottom() + egui::vec2(0.0, 22.0),
         egui::Align2::CENTER_CENTER,
-        format!("✏ Wacom pen: this area is the presenter's screen ({w}x{h}). No video is sent."),
+        format!("Wacom pen: this area is the presenter's screen ({w}x{h}). No video is sent."),
         egui::FontId::proportional(15.0),
         egui::Color32::from_gray(160),
     );

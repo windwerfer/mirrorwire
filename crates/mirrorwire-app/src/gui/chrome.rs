@@ -162,6 +162,26 @@ pub fn min_bitrate_slider(
     }
 }
 
+/// The mark in front of a connect step: a painted check (done) or cross (failed). egui's
+/// built-in fonts have no ✓/✗, so text marks showed as empty boxes.
+pub fn step_mark(ui: &mut egui::Ui, ok: bool, color: egui::Color32) {
+    let side = ui.text_style_height(&egui::TextStyle::Body);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+    let r = rect.shrink(side * 0.15);
+    let p = |x: f32, y: f32| r.min + egui::vec2(x * r.width(), y * r.height());
+    let stroke = egui::Stroke::new((side * 0.12).max(1.5), color);
+    let painter = ui.painter();
+    if ok {
+        painter.add(egui::Shape::line(
+            vec![p(0.0, 0.55), p(0.38, 0.9), p(1.0, 0.1)],
+            stroke,
+        ));
+    } else {
+        painter.line_segment([p(0.1, 0.1), p(0.9, 0.9)], stroke);
+        painter.line_segment([p(0.9, 0.1), p(0.1, 0.9)], stroke);
+    }
+}
+
 /// One square icon button over the video, with an accessible name and a tooltip.
 pub fn icon_button(
     ui: &mut egui::Ui,
@@ -338,6 +358,56 @@ mod tests {
             });
         }
         assert_eq!(got, [(0, false), (0, true)]);
+    }
+
+    /// Every non-ASCII character in the GUI's code (outside comments) is in egui's built-in
+    /// fonts: the app ships no others, so a missing one is drawn as an empty box (the start
+    /// screen's ✏ was one). Draw such a symbol with the painter instead (`paint_icon`).
+    #[test]
+    fn every_symbol_the_gui_writes_is_in_the_built_in_fonts() {
+        let sources = [
+            ("chrome.rs", include_str!("chrome.rs")),
+            ("miracast.rs", include_str!("miracast.rs")),
+            ("mod.rs", include_str!("mod.rs")),
+            ("pen.rs", include_str!("pen.rs")),
+            ("present.rs", include_str!("present.rs")),
+            ("scan.rs", include_str!("scan.rs")),
+            ("video.rs", include_str!("video.rs")),
+            ("widgets.rs", include_str!("widgets.rs")),
+            // The Android viewer uses the same egui fonts.
+            (
+                "android app.rs",
+                include_str!("../../../mirrorwire-android/src/app.rs"),
+            ),
+            (
+                "android chrome.rs",
+                include_str!("../../../mirrorwire-android/src/chrome.rs"),
+            ),
+        ];
+        let ctx = egui::Context::default();
+        frame(&ctx, vec![], |_| {});
+        let font = egui::FontId::proportional(14.0);
+        let mut missing = Vec::new();
+        for (file, text) in sources {
+            for (n, line) in text.lines().enumerate() {
+                let code = line.trim_start();
+                if code.starts_with("//") || code.starts_with("///") {
+                    continue;
+                }
+                // Not this test's own list of examples.
+                let code = code.split(" // ").next().unwrap_or(code);
+                for c in code.chars().filter(|c| !c.is_ascii()) {
+                    if !ctx.fonts_mut(|f| f.has_glyph(&font, c)) {
+                        missing.push(format!("{file}:{}: {c:?} (U+{:04X})", n + 1, c as u32));
+                    }
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "no glyph in egui's fonts:\n{}",
+            missing.join("\n")
+        );
     }
 
     #[test]
