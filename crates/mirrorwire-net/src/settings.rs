@@ -58,6 +58,10 @@ pub struct Settings {
     /// missing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fullscreen: Option<String>,
+    /// Android viewer ☰ "Pen only" (while Pen is on, ignore finger touch), `on` or `off`. Off
+    /// when missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pen_only: Option<String>,
 }
 
 /// A viewer ☰ menu choice kept for the next start ([`viewer_choice_saved`]). Pen and the
@@ -68,6 +72,8 @@ pub enum ViewerChoice {
     PowerPoint,
     PixelExact,
     Fullscreen,
+    /// Pen mode forwards only the stylus (Android).
+    PenOnly,
 }
 
 impl ViewerChoice {
@@ -76,6 +82,7 @@ impl ViewerChoice {
             Self::PowerPoint => &mut s.powerpoint,
             Self::PixelExact => &mut s.pixel_exact,
             Self::Fullscreen => &mut s.fullscreen,
+            Self::PenOnly => &mut s.pen_only,
         }
     }
 }
@@ -336,6 +343,7 @@ mod tests {
             powerpoint: Some("on".into()),
             pixel_exact: Some("off".into()),
             fullscreen: Some("on".into()),
+            pen_only: Some("on".into()),
         };
         settings.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), settings);
@@ -423,6 +431,12 @@ mod tests {
         assert!(!viewer_choice_saved(&dir, PowerPoint, true));
         assert!(viewer_choice_saved(&dir, PixelExact, false));
         assert!(viewer_choice_saved(&dir, Fullscreen, false));
+        assert!(!viewer_choice_saved(&dir, PenOnly, false), "off by default");
+        save_viewer_choice(&dir, PenOnly, true).unwrap();
+        assert!(viewer_choice_saved(&dir, PenOnly, false), "remembered");
+        assert!(viewer_choice_saved(&dir, Fullscreen, false), "others stay");
+        save_viewer_choice(&dir, PenOnly, false).unwrap();
+        assert!(!viewer_choice_saved(&dir, PenOnly, true));
         assert_eq!(min_bitrate_saved(&dir), 9_000, "other settings survive");
         save_viewer_choice(&dir, Fullscreen, false).unwrap();
         assert!(!viewer_choice_saved(&dir, Fullscreen, true));
