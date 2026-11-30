@@ -10,6 +10,14 @@
   "update both devices" message.
 
 ### Added
+- Android viewer ☰ menu: **Pen only (ignore fingers)**, off by default and remembered
+  (`settings.json`: `pen_only`). While Pen is on, only the stylus (and its eraser) reaches the
+  presenter: a finger, a resting palm or a mouse does not move the cursor, click or draw, hover
+  included; the pen keeps working while a palm rests on the glass. A finger that is down when
+  the option comes on is released on the presenter. Fingers still work in the corner icon column
+  and while the menu is open, so the menu stays reachable without the stylus. The tool type only
+  exists in Android's `MotionEvent`, so the desktop viewer (winit on Wayland sees no tablet
+  tool) does not have it. No protocol change. Needs the new APK.
 - Viewer ☰ menu (desktop and Android): **Minimum bitrate** slider, Auto (default) up to the
   presenter's bitrate setting. The presenter's adaptive bitrate never cuts below it. Owner
   report: a blurry picture; the presenter log showed the budget pinned at the 3 Mbit/s floor,

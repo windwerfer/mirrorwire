@@ -617,6 +617,11 @@ screen**, not logs. So:
 - Remembered menu choices, not run on hardware yet: PowerPoint mode (both viewers), 1:1 and
   Fullscreen (desktop) survive a restart; Fullscreen starts with the next video; Pen and the
   no-video modes start off.
+- Pen only (Android, not run on hardware yet): Pen on and Pen only on, a finger or resting palm
+  neither moves the laptop cursor nor clicks, the stylus hovers and draws with the palm down;
+  a finger held down while the option is switched on lets go of the button on the laptop; the
+  corner icons still react to a finger; the choice survives a restart. The rule itself is
+  `mirrorwire_proto::pen_only` (unit tests); the winit hook is only compiled for Android.
 - Error messages say what to do ("No answer from 192.168.1.20:47800 (UDP). … On Fedora:
   sudo firewall-cmd --add-port=47800/udp"), not just what failed.
 - Ask for exactly what you need ("press S and photograph the top-left corner").

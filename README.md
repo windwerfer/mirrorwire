@@ -100,7 +100,9 @@ and connects. Over the video, the top-right corner always shows three icons: the
 (☰), **Pen** and **Disconnect**. The menu has Pen, PowerPoint mode (the Previous / Next /
 Click / Escape row at the bottom, on by default), **Show statistics** (on by default), the two
 no-video modes and a **Minimum bitrate** slider
-(see the desktop viewer below). PowerPoint mode, Show statistics and Minimum bitrate are saved in
+(see the desktop viewer below). **Pen only (ignore fingers)** (off by default): with Pen on,
+only the stylus draws; a finger or a resting palm is ignored (the corner icons and the open menu
+still take a finger). PowerPoint mode, Show statistics, Pen only and Minimum bitrate are saved in
 `settings.json` for the next start; Pen and the no-video modes start off every time. Outside pen mode, a tap on the video also hides or shows
 the stats and the row. Warnings about a stalled or stale picture stay visible either way. The stats say
 which decoder the phone uses (`hardware decoder …`, or `SOFTWARE decoder FilmCraft (pure Rust)`
