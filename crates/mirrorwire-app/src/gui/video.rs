@@ -456,6 +456,11 @@ impl MirrorApp {
             .sampler
             .step(wire, over, pressed, released, Instant::now())
         else {
+            // A move held back by the 16 ms gate must still go out when the gate ends, not
+            // only at the next 16 ms housekeeping repaint (hover moved in steps, t355u).
+            if let Some(d) = self.sampler.retry_after(Instant::now()) {
+                ctx.request_repaint_after(d);
+            }
             return;
         };
         let pressure = self.pen_pressure;

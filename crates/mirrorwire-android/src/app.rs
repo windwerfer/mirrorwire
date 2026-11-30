@@ -771,6 +771,11 @@ impl ViewerApp {
             !down,
             Instant::now(),
         ) else {
+            // A move held back by the 16 ms gate must still go out when the gate ends, also on
+            // a still screen where no video frame repaints (hover moved in steps, t355u).
+            if let Some(d) = self.sampler.retry_after(Instant::now()) {
+                ctx.request_repaint_after(d);
+            }
             return;
         };
         let pressure = self.pen_pressure;

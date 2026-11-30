@@ -27,6 +27,7 @@
   the two overlay parts. A tap on the video in the Android viewer still hides and shows them.
 
 ### Fixed
+- **Pen hover moved the presenter's cursor in coarse steps** (owner report, Android tablet). The viewers' pen sampler holds back moves inside its 16 ms window but nothing ran a frame afterwards, so the last position of a small movement was only sent when another event or video frame came (the Android viewer repaints every 250 ms when idle). The sampler now says when a held move is due (`retry_after`) and both viewers repaint then. No protocol change.
 - **Wrong colours in the viewers** (owner report: washed out on the tablet). No encoder labelled
   its BT.601 limited-range video, so Android's hardware path showed it as BT.709 (wrong hues).
   x264, VAAPI, VideoToolbox and FilmCraft now label it, and VAAPI is asked for that conversion

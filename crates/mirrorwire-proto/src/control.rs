@@ -242,6 +242,9 @@ pub struct PenSampler {
     down: bool,
     last_move: Option<std::time::Instant>,
     last_hover: Option<(u16, u16)>,
+    /// A move was held back by the 16 ms gate and has not been sent yet: the viewer must run
+    /// another frame once the gate is over (see [`PenSampler::retry_after`]).
+    held: bool,
 }
 
 impl PenSampler {
@@ -256,7 +259,22 @@ impl PenSampler {
     /// must be sent so the presenter's button is not stuck.
     pub fn cancel(&mut self) -> bool {
         self.last_hover = None;
+        self.held = false;
         std::mem::take(&mut self.down)
+    }
+
+    /// How long until a frame must run so a move held back by the 16 ms gate is sent (`None`:
+    /// nothing is held). Without this the last position of a small movement is only sent when
+    /// some other event happens to cause a repaint (a still screen sends no video frames), and
+    /// the presenter's cursor trails behind in steps. The viewers pass this to
+    /// `request_repaint_after`; the next [`PenSampler::step`] then sends the newest position
+    /// (it is given every frame, so only the newest is ever sent: coalescing, not dropping).
+    pub fn retry_after(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        if !self.held {
+            return None;
+        }
+        let t = self.last_move?;
+        Some((t + Self::MIN_MOVE_GAP).saturating_duration_since(now))
     }
 
     /// One frame. `pos` is the wire position of the local pointer inside the picture (`None`:
@@ -270,26 +288,34 @@ impl PenSampler {
         released: bool,
         now: std::time::Instant,
     ) -> Option<(PointerPhase, u16, u16)> {
-        let (x, y) = pos?;
+        let Some((x, y)) = pos else {
+            self.held = false;
+            return None;
+        };
         if pressed && over && !self.down {
             self.down = true;
+            self.held = false;
             self.last_hover = None;
             return Some((PointerPhase::Down, x, y));
         }
         if self.down && released {
             self.down = false;
+            self.held = false;
             self.last_hover = Some((x, y));
             return Some((PointerPhase::Up, x, y));
         }
         if !self.down && (!over || self.last_hover == Some((x, y))) {
+            self.held = false;
             return None;
         }
         if self
             .last_move
-            .is_some_and(|t| now.duration_since(t) < Self::MIN_MOVE_GAP)
+            .is_some_and(|t| now.saturating_duration_since(t) < Self::MIN_MOVE_GAP)
         {
+            self.held = true;
             return None;
         }
+        self.held = false;
         self.last_move = Some(now);
         if !self.down {
             self.last_hover = Some((x, y));
@@ -491,6 +517,78 @@ mod tests {
             .step(Some((2, 2)), true, false, false, at(t0, 20))
             .is_some());
         assert_eq!(s.step(Some((2, 2)), true, false, false, at(t0, 40)), None);
+    }
+
+    /// Regression (t355u, hover moved in steps): a small move inside the 16 ms window is held
+    /// back; with no further event the viewer got no frame, so it was never sent. `retry_after`
+    /// tells the viewer when to run a frame, and that frame sends it.
+    #[test]
+    fn a_held_back_hover_is_flushed_when_the_window_ends() {
+        let t0 = std::time::Instant::now();
+        let mut s = PenSampler::default();
+        assert!(s.step(Some((100, 100)), true, false, false, t0).is_some());
+        assert_eq!(s.retry_after(t0), None);
+        assert_eq!(
+            s.step(Some((103, 100)), true, false, false, at(t0, 4)),
+            None
+        );
+        assert_eq!(
+            s.retry_after(at(t0, 4)),
+            Some(std::time::Duration::from_millis(12))
+        );
+        assert_eq!(
+            s.step(Some((103, 100)), true, false, false, at(t0, 16)),
+            Some((PointerPhase::Move, 103, 100))
+        );
+        assert_eq!(s.retry_after(at(t0, 16)), None);
+        // Still: nothing more, nothing scheduled.
+        assert_eq!(
+            s.step(Some((103, 100)), true, false, false, at(t0, 40)),
+            None
+        );
+        assert_eq!(s.retry_after(at(t0, 40)), None);
+    }
+
+    /// A pen doing 1-px moves every 2 ms, with frames only when an event arrives or when the
+    /// sampler asked for one: the last position sent is the exact last position, at most
+    /// ~60 moves per second.
+    #[test]
+    fn small_moves_end_at_the_exact_last_position() {
+        let t0 = std::time::Instant::now();
+        let mut s = PenSampler::default();
+        let mut sent = Vec::new();
+        let mut due: Option<u64> = None;
+        let mut pos = 1000u16;
+        for ms in 0..400u64 {
+            let event = ms < 100 && ms % 2 == 0;
+            if event {
+                pos += 1;
+            }
+            if event || due.is_some_and(|d| ms >= d) {
+                if let Some(m) = s.step(Some((pos, 5)), true, false, false, at(t0, ms)) {
+                    sent.push((ms, m));
+                }
+                due = s.retry_after(at(t0, ms)).map(|d| ms + d.as_millis() as u64);
+            }
+        }
+        assert_eq!(sent.last().unwrap().1, (PointerPhase::Move, pos, 5));
+        assert!(sent.len() <= 100 / 16 + 3, "{} moves", sent.len());
+        assert!(sent.windows(2).all(|w| w[1].0 - w[0].0 >= 16));
+    }
+
+    #[test]
+    fn nothing_is_held_after_leaving_or_cancel() {
+        let t0 = std::time::Instant::now();
+        let mut s = PenSampler::default();
+        s.step(Some((1, 1)), true, false, false, t0);
+        s.step(Some((2, 2)), true, false, false, at(t0, 2));
+        assert!(s.retry_after(at(t0, 2)).is_some());
+        s.step(Some((2, 2)), false, false, false, at(t0, 3)); // pen left the picture
+        assert_eq!(s.retry_after(at(t0, 3)), None);
+        s.step(Some((3, 3)), true, false, false, at(t0, 4));
+        assert!(s.retry_after(at(t0, 4)).is_some());
+        s.cancel();
+        assert_eq!(s.retry_after(at(t0, 4)), None);
     }
 
     #[test]
