@@ -245,6 +245,12 @@ pub struct PenSampler {
     /// A move was held back by the 16 ms gate and has not been sent yet: the viewer must run
     /// another frame once the gate is over (see [`PenSampler::retry_after`]).
     held: bool,
+    /// Where the stroke was last seen (the press or the last move), for a release that arrives
+    /// when the platform no longer reports a pointer position.
+    last_pos: Option<(u16, u16)>,
+    /// The press and the release landed in one frame (a short tap): `Down` went out, the `Up`
+    /// needs one more frame, which the viewer must be asked to run.
+    up_due: bool,
 }
 
 impl PenSampler {
@@ -260,6 +266,7 @@ impl PenSampler {
     pub fn cancel(&mut self) -> bool {
         self.last_hover = None;
         self.held = false;
+        self.up_due = false;
         std::mem::take(&mut self.down)
     }
 
@@ -270,6 +277,9 @@ impl PenSampler {
     /// `request_repaint_after`; the next [`PenSampler::step`] then sends the newest position
     /// (it is given every frame, so only the newest is ever sent: coalescing, not dropping).
     pub fn retry_after(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        if self.up_due {
+            return Some(std::time::Duration::ZERO);
+        }
         if !self.held {
             return None;
         }
@@ -290,17 +300,33 @@ impl PenSampler {
     ) -> Option<(PointerPhase, u16, u16)> {
         let Some((x, y)) = pos else {
             self.held = false;
+            // A short tap: egui forgets the pointer position in the frame after the finger or
+            // pen left the screen, and the release must still go out, where the stroke was.
+            if self.down && released {
+                if let Some((lx, ly)) = self.last_pos {
+                    self.down = false;
+                    self.up_due = false;
+                    self.last_hover = Some((lx, ly));
+                    return Some((PointerPhase::Up, lx, ly));
+                }
+            }
             return None;
         };
+        if self.down {
+            self.last_pos = Some((x, y));
+        }
         if pressed && over && !self.down {
             self.down = true;
             self.held = false;
             self.last_hover = None;
+            self.last_pos = Some((x, y));
+            self.up_due = released;
             return Some((PointerPhase::Down, x, y));
         }
         if self.down && released {
             self.down = false;
             self.held = false;
+            self.up_due = false;
             self.last_hover = Some((x, y));
             return Some((PointerPhase::Up, x, y));
         }
@@ -704,6 +730,36 @@ mod tests {
         s.step(Some((1, 1)), true, true, false, at(t0, 40));
         assert!(s.cancel());
         assert!(!s.cancel());
+    }
+
+    /// t355u (PhotoCraft tool buttons): a short tap has its press and release in one egui frame
+    /// and egui forgets the pointer position in the next one (`PointerGone`), so the viewer had
+    /// no position and returned before the sampler: the `Up` was never sent and the presenter's
+    /// button stayed down until the next pen event, which released it somewhere else (no click).
+    /// A tap must come out as separate `Down` and `Up` at the tapped point, with a frame asked
+    /// for in between.
+    #[test]
+    fn a_short_tap_sends_down_then_up_even_when_the_position_is_gone() {
+        let t0 = std::time::Instant::now();
+        let mut s = PenSampler::default();
+        // Hover to the button first, then frame 1: press and release together.
+        assert!(s.step(Some((500, 600)), true, false, false, t0).is_some());
+        assert_eq!(
+            s.step(Some((500, 600)), true, true, true, at(t0, 40)),
+            Some((PointerPhase::Down, 500, 600))
+        );
+        assert!(s.is_down());
+        // The frame to send the release must be requested at once.
+        assert_eq!(s.retry_after(at(t0, 40)), Some(std::time::Duration::ZERO));
+        // Frame 2: no pointer position any more.
+        assert_eq!(
+            s.step(None, false, false, true, at(t0, 56)),
+            Some((PointerPhase::Up, 500, 600))
+        );
+        assert!(!s.is_down());
+        assert_eq!(s.retry_after(at(t0, 56)), None);
+        // Nothing more, and a gone pointer without a stroke sends nothing.
+        assert_eq!(s.step(None, false, false, true, at(t0, 80)), None);
     }
 
     use super::*;

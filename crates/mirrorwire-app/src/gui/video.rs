@@ -441,16 +441,22 @@ impl MirrorApp {
                 i.pointer.primary_released() || !i.pointer.primary_down(),
             )
         });
-        let Some(pos) = pos else { return };
+        // No position is fine while a stroke runs: after a short tap egui has forgotten it, and
+        // the sampler must still send the release.
+        if pos.is_none() && !self.sampler.is_down() {
+            return;
+        }
         let over = response.contains_pointer();
         if !over && !self.sampler.is_down() {
             return;
         }
-        let wire = pointer_in_rect(
-            pos.x,
-            pos.y,
-            (pic.left(), pic.top(), pic.width(), pic.height()),
-        );
+        let wire = pos.and_then(|pos| {
+            pointer_in_rect(
+                pos.x,
+                pos.y,
+                (pic.left(), pic.top(), pic.width(), pic.height()),
+            )
+        });
         // Also with the tip up (hover): the presenter's cursor follows a pen in proximity.
         let Some((phase, x, y)) = self
             .sampler

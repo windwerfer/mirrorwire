@@ -10,6 +10,11 @@
   "update both devices" message.
 
 ### Fixed
+- Short taps on the presenter (PhotoCraft tool buttons): when a tap's press and release fell in one
+  viewer frame, egui had already forgotten the pointer position in the next frame, so the viewer
+  never sent the release; the presenter's button stayed down and was released somewhere else (no
+  click). The release is now always sent, at the tapped point, as its own message after the press.
+  Protocol unchanged (14).
 - Cursor at 60 Hz, priority over video (traced, no code change was needed): pen/pointer moves are
   sampled per input event (not per video frame), at most one per 16 ms with a guaranteed flush,
   travel on the control stream (the other direction and another stream than the video

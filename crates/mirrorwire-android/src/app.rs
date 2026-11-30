@@ -864,16 +864,18 @@ impl ViewerApp {
         if let Some(f) = force {
             self.pen_pressure = pressure_from_force(f);
         }
-        let Some(pos) = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos())) else {
-            return;
-        };
+        // No position is fine: after a short tap egui has forgotten it, and the sampler must
+        // still send the release.
+        let pos = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
         let (pressed, down) =
             ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
-        let wire = pointer_in_rect(
-            pos.x,
-            pos.y,
-            (pic.left(), pic.top(), pic.width(), pic.height()),
-        );
+        let wire = pos.and_then(|pos| {
+            pointer_in_rect(
+                pos.x,
+                pos.y,
+                (pic.left(), pic.top(), pic.width(), pic.height()),
+            )
+        });
         // Also with the tip up (hover) once the platform reports it as a pointer position:
         // the presenter's cursor follows a pen in proximity.
         let Some((phase, x, y)) = self.sampler.step(
