@@ -66,6 +66,17 @@ pub struct Corner {
     pub disconnect_clicked: bool,
 }
 
+/// The area of the corner column (all its buttons plus a margin): the one place a finger still
+/// works while "Pen only" is on, so the menu stays reachable without the stylus.
+pub fn corner_zone(screen: egui::Rect, top: f32) -> egui::Rect {
+    let x = screen.right() - MARGIN - BUTTON;
+    egui::Rect::from_min_size(
+        egui::pos2(x, screen.top() + top),
+        egui::vec2(BUTTON, 3.0 * BUTTON + 2.0 * GAP),
+    )
+    .expand(MARGIN)
+}
+
 /// The corner column in the top-right of `screen`, starting `top` points below its top edge.
 pub fn corner(ui: &mut egui::Ui, screen: egui::Rect, top: f32, pen_on: bool) -> Corner {
     let x = screen.right() - MARGIN - BUTTON;

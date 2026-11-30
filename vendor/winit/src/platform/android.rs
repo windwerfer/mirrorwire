@@ -75,6 +75,56 @@ use crate::window::{Window, WindowAttributes};
 
 use self::activity::{AndroidApp, ConfigurationRef, Rect};
 
+// MirrorWire patch: a hook that sees every pointer (finger, stylus, mouse) before the app does.
+
+/// One pointer of an Android `MotionEvent`, as the [`set_pointer_filter`] hook sees it.
+#[derive(Debug, Clone, Copy)]
+pub struct PointerSample {
+    /// The `MotionEvent` pointer id.
+    pub id: u64,
+    /// The tool is a stylus or its eraser (`TOOL_TYPE_STYLUS` / `TOOL_TYPE_ERASER`); a finger,
+    /// a mouse and an unknown tool are not.
+    pub stylus: bool,
+    /// The touch phase; `None` for hover (no contact).
+    pub phase: Option<crate::event::TouchPhase>,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// A touch the hook ends: delivered as `TouchPhase::Ended` at `(x, y)`.
+#[derive(Debug, Clone, Copy)]
+pub struct PointerRelease {
+    pub id: u64,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// What the hook decides for one pointer.
+#[derive(Debug, Default)]
+pub struct PointerVerdict {
+    /// Deliver the pointer's event.
+    pub pass: bool,
+    /// Touch-ups to deliver first.
+    pub release: Vec<PointerRelease>,
+}
+
+/// The hook type, see [`set_pointer_filter`].
+pub type PointerFilter = Box<dyn FnMut(PointerSample) -> PointerVerdict + Send>;
+
+static POINTER_FILTER: std::sync::Mutex<Option<PointerFilter>> = std::sync::Mutex::new(None);
+
+/// Install (or remove, with `None`) the pointer hook. Without one every pointer is delivered.
+pub fn set_pointer_filter(filter: Option<PointerFilter>) {
+    *POINTER_FILTER.lock().unwrap_or_else(|e| e.into_inner()) = filter;
+}
+
+pub(crate) fn filter_pointer(sample: PointerSample) -> PointerVerdict {
+    match POINTER_FILTER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        Some(f) => f(sample),
+        None => PointerVerdict { pass: true, release: Vec::new() },
+    }
+}
+
 /// Additional methods on [`EventLoop`] that are specific to Android.
 pub trait EventLoopExtAndroid {
     /// Get the [`AndroidApp`] which was used to create this event loop.

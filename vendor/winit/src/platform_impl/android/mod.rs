@@ -382,9 +382,18 @@ impl<T: 'static> EventLoop<T> {
                 // ("TODO mouse events"); the viewer needs them to move the presenter's cursor.
                 match motion_event.action() {
                     MotionAction::HoverEnter | MotionAction::HoverMove => {
-                        if let Some(pointer) =
-                            motion_event.pointers().next()
-                        {
+                        if let Some(pointer) = motion_event.pointers().next().filter(|p| {
+                            crate::platform::android::filter_pointer(
+                                crate::platform::android::PointerSample {
+                                    id: p.pointer_id() as u64,
+                                    stylus: is_stylus(p.tool_type()),
+                                    phase: None,
+                                    x: p.x(),
+                                    y: p.y(),
+                                },
+                            )
+                            .pass
+                        }) {
                             if matches!(motion_event.action(), MotionAction::HoverEnter) {
                                 let event = event::Event::WindowEvent {
                                     window_id,
@@ -440,6 +449,33 @@ impl<T: 'static> EventLoop<T> {
                         };
 
                     for pointer in pointers {
+                        // MirrorWire patch: the app's pointer hook may drop this pointer (a
+                        // finger while only the stylus is wanted) or end touches first.
+                        let verdict = crate::platform::android::filter_pointer(
+                            crate::platform::android::PointerSample {
+                                id: pointer.pointer_id() as u64,
+                                stylus: is_stylus(pointer.tool_type()),
+                                phase: Some(phase),
+                                x: pointer.x(),
+                                y: pointer.y(),
+                            },
+                        );
+                        for r in verdict.release {
+                            let event = event::Event::WindowEvent {
+                                window_id,
+                                event: event::WindowEvent::Touch(event::Touch {
+                                    device_id,
+                                    phase: event::TouchPhase::Ended,
+                                    location: PhysicalPosition { x: r.x as _, y: r.y as _ },
+                                    id: r.id,
+                                    force: None,
+                                }),
+                            };
+                            callback(event, self.window_target());
+                        }
+                        if !verdict.pass {
+                            continue;
+                        }
                         let location =
                             PhysicalPosition { x: pointer.x() as _, y: pointer.y() as _ };
                         trace!(
@@ -1176,4 +1212,10 @@ impl VideoModeHandle {
     pub fn monitor(&self) -> MonitorHandle {
         self.monitor.clone()
     }
+}
+
+/// MirrorWire patch: a stylus or its eraser (everything else: finger, mouse, unknown).
+fn is_stylus(tool: android_activity::input::ToolType) -> bool {
+    use android_activity::input::ToolType;
+    matches!(tool, ToolType::Stylus | ToolType::Eraser)
 }

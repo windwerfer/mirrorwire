@@ -10,7 +10,7 @@ use mirrorwire_net::identity::{short_fingerprint, Identity};
 use mirrorwire_net::pairing::ConnectInfo;
 use mirrorwire_proto::control::DisplayInfo;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use winit::platform::android::activity::AndroidApp;
 
@@ -80,6 +80,11 @@ struct ViewerApp {
     min_bitrate_sent: Option<u32>,
     /// Why the Minimum bitrate could not be saved (shown in the menu).
     min_bitrate_note: Option<String>,
+    /// ☰ "Pen only" (saved): while Pen is on, finger and mouse touch is ignored, only the
+    /// stylus reaches the presenter. Off by default.
+    pen_only: bool,
+    /// The rule behind it, shared with the winit pointer hook (see `install_pen_filter`).
+    pen_filter: Arc<Mutex<mirrorwire_proto::pen_only::PenOnlyFilter>>,
     /// Stroke state and hover/move coalescing (`mirrorwire_proto::control`).
     sampler: mirrorwire_proto::control::PenSampler,
     /// Last pen/touch force seen while pen mode is on (`None`: the device reports none).
@@ -132,6 +137,12 @@ impl ViewerApp {
             mirrorwire_net::settings::ViewerChoice::PowerPoint,
             true,
         );
+        let pen_only = mirrorwire_net::settings::viewer_choice_saved(
+            &data_dir,
+            mirrorwire_net::settings::ViewerChoice::PenOnly,
+            false,
+        );
+        let pen_filter = install_pen_filter();
         let (browser, browse_error) = {
             let _guard = runtime.enter();
             match Browser::start() {
@@ -162,6 +173,8 @@ impl ViewerApp {
             },
             overlay_note: None,
             pen_mode: false,
+            pen_only,
+            pen_filter,
             view_mode: ViewMode::Video,
             video_paused_sent: None,
             min_bitrate_kbps,
@@ -487,7 +500,26 @@ impl ViewerApp {
         if response.clicked() && !self.pen_mode && !menu_was_open {
             self.overlay.hidden = !self.overlay.hidden;
         }
-        if !menu_was_open || self.sampler.is_down() {
+        // While the menu is open the finger works (it is the menu's); otherwise only in the
+        // corner column. A finger that is down when this comes on is released on the presenter.
+        let finger_pending = self.apply_pen_filter(
+            ui.ctx(),
+            self.pen_mode && self.pen_only && !menu_was_open,
+            Some(chrome::corner_zone(rect, CORNER_TOP)),
+        );
+        if finger_pending {
+            if let Some(tx) = &status.control {
+                if self.sampler.cancel() {
+                    let _ = tx.send(mirrorwire_proto::control::Control::Pointer {
+                        phase: mirrorwire_proto::control::PointerPhase::Up,
+                        x: 0,
+                        y: 0,
+                        pressure: None,
+                    });
+                }
+            }
+        }
+        if !finger_pending && (!menu_was_open || self.sampler.is_down()) {
             self.send_pen(ui.ctx(), &response, picture_rect, status);
         }
         if self.view_mode == ViewMode::Remote {
@@ -583,6 +615,8 @@ impl ViewerApp {
         let mut overlay = self.overlay;
         let mut stats_changed = false;
         let mut powerpoint_changed = false;
+        let mut pen_only = self.pen_only;
+        let mut pen_only_changed = false;
         let mut min_bitrate = self.min_bitrate_kbps;
         let mut save_min_bitrate = false;
         let min_bitrate_max =
@@ -597,6 +631,9 @@ impl ViewerApp {
                 ui.style_mut().spacing.icon_width = 24.0;
                 let text = |t: &str| egui::RichText::new(t).size(20.0);
                 toggle_pen |= ui.checkbox(&mut pen_mode, text("Pen")).changed();
+                pen_only_changed = ui
+                    .checkbox(&mut pen_only, text("Pen only (ignore fingers)"))
+                    .changed();
                 powerpoint_changed = ui
                     .checkbox(&mut overlay.powerpoint, text("PowerPoint mode"))
                     .changed();
@@ -660,6 +697,19 @@ impl ViewerApp {
                         format!("Could not save this choice: {e:#}")
                     });
         }
+        if pen_only_changed {
+            self.pen_only = pen_only;
+            self.overlay_note = mirrorwire_net::settings::save_viewer_choice(
+                &self.data_dir,
+                mirrorwire_net::settings::ViewerChoice::PenOnly,
+                pen_only,
+            )
+            .err()
+            .map(|e| {
+                tracing::warn!("saving Pen only: {e:#}");
+                format!("Could not save this choice: {e:#}")
+            });
+        }
         if powerpoint_changed {
             self.overlay_note = mirrorwire_net::settings::save_viewer_choice(
                 &self.data_dir,
@@ -687,7 +737,69 @@ impl ViewerApp {
     }
 }
 
+/// Hook the rule into winit: every pointer of every touch event passes it first (its tool
+/// type is only known there). The returned filter starts off (everything passes).
+fn install_pen_filter() -> Arc<Mutex<mirrorwire_proto::pen_only::PenOnlyFilter>> {
+    use mirrorwire_proto::pen_only::{Edge, PenOnlyFilter};
+    use winit::event::TouchPhase;
+    use winit::platform::android::{PointerRelease, PointerSample, PointerVerdict};
+    let filter = Arc::new(Mutex::new(PenOnlyFilter::default()));
+    let hook = filter.clone();
+    winit::platform::android::set_pointer_filter(Some(Box::new(move |s: PointerSample| {
+        let mut f = hook.lock().unwrap_or_else(|e| e.into_inner());
+        let edge = match s.phase {
+            None => {
+                return PointerVerdict {
+                    pass: f.hover(s.stylus),
+                    release: Vec::new(),
+                }
+            }
+            Some(TouchPhase::Started) => Edge::Start,
+            Some(TouchPhase::Moved) => Edge::Move,
+            Some(TouchPhase::Ended) => Edge::End,
+            Some(TouchPhase::Cancelled) => Edge::Cancel,
+        };
+        let v = f.touch(s.id, s.stylus, edge, s.x, s.y);
+        PointerVerdict {
+            pass: v.pass,
+            release: v
+                .release
+                .into_iter()
+                .map(|r| PointerRelease {
+                    id: r.id,
+                    x: r.x,
+                    y: r.y,
+                })
+                .collect(),
+        }
+    })));
+    filter
+}
+
 impl ViewerApp {
+    /// Tell the winit hook whether finger touch is to be ignored now, and where a finger still
+    /// works (`zone`, in points). Returns true while a finger that was down before the rule
+    /// came on has not been released yet (it ends with its next event): no pointer input is
+    /// sent meanwhile, and the caller releases the presenter's button.
+    fn apply_pen_filter(
+        &mut self,
+        ctx: &egui::Context,
+        wanted: bool,
+        zone: Option<egui::Rect>,
+    ) -> bool {
+        let ppp = ctx.pixels_per_point();
+        let mut f = self.pen_filter.lock().unwrap_or_else(|e| e.into_inner());
+        f.set_free_zone(zone.map(|z| {
+            (
+                z.left() * ppp,
+                z.top() * ppp,
+                z.right() * ppp,
+                z.bottom() * ppp,
+            )
+        }));
+        f.set_enabled(wanted)
+    }
+
     /// Pen on or off; the presenter is told at once (protocol 12) so it asks its desktop for
     /// pointer permission now, not on the first stroke.
     fn set_pen(&mut self, on: bool, status: &session::Status) {
@@ -894,12 +1006,14 @@ impl eframe::App for ViewerApp {
                     .show(ui, |ui| self.video_ui(ui, &st));
             }
             Some(st) => {
+                self.apply_pen_filter(&ctx, false, None);
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.add_space(32.0); // status bar
                     self.connecting_ui(ui, &st)
                 });
             }
             None => {
+                self.apply_pen_filter(&ctx, false, None);
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.add_space(32.0); // status bar
                     egui::ScrollArea::vertical().show(ui, |ui| self.home_ui(ui));
