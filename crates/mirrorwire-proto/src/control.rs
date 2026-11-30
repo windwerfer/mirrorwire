@@ -549,6 +549,66 @@ mod tests {
         assert_eq!(s.retry_after(at(t0, 40)), None);
     }
 
+    /// t355u follow-up: the pointer rate does not depend on the picture. A UI loop that runs
+    /// a frame only when a pen event arrives or when the sampler asked for one (no video frame
+    /// at all: 0 fps picture, paused video, Wacom no-video mode) sends about 60 moves in every
+    /// second of continuous movement, for pen event rates from 100 to 400 Hz, and the last
+    /// position is the real last one.
+    #[test]
+    fn a_moving_pen_sends_about_60_moves_per_second_without_any_video_frame() {
+        for event_every_us in [10_000u64, 5_000, 2_500, 3_333] {
+            let t0 = std::time::Instant::now();
+            let at_us = |us: u64| t0 + std::time::Duration::from_micros(us);
+            let mut s = PenSampler::default();
+            let mut sent_per_second = [0u32; 3];
+            let mut last_sent = (0u16, 0u16);
+            let mut wake: Option<u64> = None;
+            let mut next_event = 0u64;
+            let mut n = 0u16;
+            let mut last_event_pos = (0u16, 0u16);
+            let end_us = 3_000_000;
+            // Position of the pen at each event; the "frame" sees the newest one.
+            while next_event < end_us {
+                let (now, is_event) = match wake {
+                    Some(w) if w < next_event => (w, false),
+                    _ => (next_event, true),
+                };
+                if is_event {
+                    n = n.wrapping_add(1);
+                    last_event_pos = (n, n);
+                    next_event += event_every_us;
+                }
+                wake = None;
+                match s.step(Some(last_event_pos), true, false, false, at_us(now)) {
+                    Some((PointerPhase::Move, x, y)) => {
+                        sent_per_second[(now / 1_000_000) as usize] += 1;
+                        last_sent = (x, y);
+                    }
+                    Some(other) => panic!("hover must only move: {other:?}"),
+                    None => {
+                        wake = s
+                            .retry_after(at_us(now))
+                            .map(|d| now + d.as_micros() as u64);
+                    }
+                }
+            }
+            // The pen stops: the sampler's final wake-up delivers the exact last position.
+            if let Some(w) = wake {
+                if let Some((_, x, y)) = s.step(Some(last_event_pos), true, false, false, at_us(w))
+                {
+                    last_sent = (x, y);
+                }
+            }
+            for (sec, c) in sent_per_second.iter().enumerate() {
+                assert!(
+                    (58..=63).contains(c),
+                    "{event_every_us} us events: {c} moves in second {sec}"
+                );
+            }
+            assert_eq!(last_sent, last_event_pos, "{event_every_us} us events");
+        }
+    }
+
     /// A pen doing 1-px moves every 2 ms, with frames only when an event arrives or when the
     /// sampler asked for one: the last position sent is the exact last position, at most
     /// ~60 moves per second.

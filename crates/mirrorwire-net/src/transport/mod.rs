@@ -441,6 +441,76 @@ mod tests {
         }
     }
 
+    /// t355u follow-up: the cursor has priority over video. Pointer moves travel on the
+    /// control stream (viewer to presenter), a different direction and stream from the video
+    /// datagrams, and the presenter's control reader never waits for the video. Pinned here:
+    /// while the presenter pushes as much video as it can at a viewer that reads none of it,
+    /// a 60 Hz move stream still arrives promptly and complete.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pointer_moves_keep_60_hz_behind_a_saturated_video_path() {
+        use mirrorwire_proto::control::{PointerPhase, RemoteInput};
+        let dir = std::env::temp_dir().join(format!("mirrorwire-ptr-prio-{}", std::process::id()));
+        let (tx, mut rx) = mpsc::channel(256);
+        let (presenter, id) = test_presenter_with(&dir, FecMode::Off, Some(tx));
+        let viewer = ViewerSession::connect_traced(
+            &Identity::generate().unwrap(),
+            &target_of(&presenter, &id),
+            "t",
+            test_display(),
+            &ConnectTrace::new(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        // Video flood: big keyframes as fast as the presenter takes them; nobody reads them.
+        let frames = presenter.frames.clone();
+        let flood = tokio::spawn(async move {
+            let mut id = 1;
+            loop {
+                let f = OutgoingFrame {
+                    frame_id: id,
+                    keyframe: true,
+                    data: Bytes::from(vec![9u8; 400_000]),
+                    capture_us: 1,
+                    encoded_us: 2,
+                };
+                if frames.send(f).await.is_err() {
+                    return;
+                }
+                id += 1;
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let n = 60u16;
+        let mut sent = Vec::new();
+        let mut tick = tokio::time::interval(Duration::from_millis(16));
+        for i in 0..n {
+            tick.tick().await;
+            sent.push(Instant::now());
+            viewer.send_pointer(PointerPhase::Move, i, i, Some(0));
+        }
+        let mut worst = Duration::ZERO;
+        for i in 0..n {
+            let got = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .expect("a pointer move was held up behind the video")
+                .unwrap();
+            let RemoteInput::Pointer { x, .. } = got else {
+                panic!("unexpected input {got:?}")
+            };
+            assert_eq!(x, i, "moves must arrive in order and complete");
+            worst = worst.max(sent[i as usize].elapsed());
+        }
+        assert!(
+            worst < Duration::from_millis(1500),
+            "the slowest move took {worst:?}"
+        );
+        flood.abort();
+        viewer.close();
+        presenter.close();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// Owner report t316u: pressing Pen on the tablet stopped the video until the presenter
     /// was restarted. Input that nobody drains (a portal dialog waiting, a hung injector, a
     /// blocking device) must never stop the control reader, because that reader is what tells

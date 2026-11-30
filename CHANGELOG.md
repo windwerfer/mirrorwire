@@ -9,6 +9,12 @@
   viewer and the Android viewer together**; a peer of another version is rejected with an
   "update both devices" message.
 
+### Fixed
+- Cursor at 60 Hz, priority over video (traced, no code change was needed): pen/pointer moves are
+  sampled per input event (not per video frame), at most one per 16 ms with a guaranteed flush,
+  travel on the control stream (the other direction and another stream than the video
+  datagrams) and are injected without waiting for a frame. Two regression tests pin it.
+
 ### Added
 - Android viewer ☰ menu: **Pen only (ignore fingers)**, off by default and remembered
   (`settings.json`: `pen_only`). While Pen is on, only the stylus (and its eraser) reaches the
