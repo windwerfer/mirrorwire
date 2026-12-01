@@ -3,7 +3,7 @@
 ## Release 0.3.0 (2026-12-01)
 - Version **0.3.0**, versionCode **3000** (`major*1e6+minor*1e3+patch`). Why a minor bump, not 0.2.3: the wire protocol went 12 -> 14 since v0.2.2 (two breaking changes), so 0.2.x and 0.3.0 cannot talk; in 0.x SemVer a breaking change is a minor bump. Presenter, desktop viewer and Android APK must be updated together.
 - Updated: Cargo.toml (version, version_code), Cargo.lock, CHANGELOG (`## 0.3.0 (2026-12-01)`, empty Unreleased kept), fastlane changelog `3000.txt`, metainfo `<release>`, fdroid draft yml (versionName/Code/commit/CurrentVersion), README.
-- Release commit SHA, tag and release URL: see the final section below / `git log`.
+- Release commit `7c0e3d43d6cfaa29b643905d82053d45f8edf3e6`, annotated tag `v0.3.0` on it, tag Build run 46576551465 green, release https://github.com/windwerfer/mirrorwire/releases/tag/v0.3.0 (AppImage, Flatpak, Windows zip, macOS DMG, arm64 APK). Commit runs CI/Build/CodeQL green.
 - Thomas still must do: real screenshots in `fastlane/.../phoneScreenshots/`; open the fdroiddata MR (draft: `packaging/fdroid/io.github.windwerfer.mirrorwire.yml`, already at 0.3.0) and the IzzyOnDroid request; re-read IzzyOnDroid's current policy. Nothing was submitted.
 
 ## PhotoCraft tool-button taps (2026-11-30, t355u follow-up)
