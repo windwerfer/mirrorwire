@@ -1,5 +1,11 @@
 # HANDOFF
 
+## Release 0.3.0 (2026-12-01)
+- Version **0.3.0**, versionCode **3000** (`major*1e6+minor*1e3+patch`). Why a minor bump, not 0.2.3: the wire protocol went 12 -> 14 since v0.2.2 (two breaking changes), so 0.2.x and 0.3.0 cannot talk; in 0.x SemVer a breaking change is a minor bump. Presenter, desktop viewer and Android APK must be updated together.
+- Updated: Cargo.toml (version, version_code), Cargo.lock, CHANGELOG (`## 0.3.0 (2026-12-01)`, empty Unreleased kept), fastlane changelog `3000.txt`, metainfo `<release>`, fdroid draft yml (versionName/Code/commit/CurrentVersion), README.
+- Release commit SHA, tag and release URL: see the final section below / `git log`.
+- Thomas still must do: real screenshots in `fastlane/.../phoneScreenshots/`; open the fdroiddata MR (draft: `packaging/fdroid/io.github.windwerfer.mirrorwire.yml`, already at 0.3.0) and the IzzyOnDroid request; re-read IzzyOnDroid's current policy. Nothing was submitted.
+
 ## PhotoCraft tool-button taps (2026-11-30, t355u follow-up)
 - Cause (traced, MirrorWire viewer side): a short tap has press and release in one egui frame. In the **next** frame egui has cleared `interact_pos`/`latest_pos` (`PointerGone`, egui 0.37 `input_state` line ~1136), and both viewers' `send_pen` did `let Some(pos) = ... else { return }` **before** `PenSampler::step`. The `Down` went out (press edge), the `Up` never did (`step` ignored `released` on the press frame, and the next frame had no position). The presenter's left button stayed down until the next pen event, whose `Up` landed elsewhere: egui sees a press and a release on different places, no click on the button. Drawing is unaffected (long contact, release in its own frame with `interact_pos` still set), which matches "drawing works, tool taps do not".
 - Checked, not a cause: `PointerGate` (40 downs/s, ups never refused), `InputForward` (a full channel drops moves/downs but holds ups; 64-deep route), hover never presses (Down needs `pressed`), the presenter portal path (`remote/calls.rs inject`: every Down/Up first does `NotifyPointerMotionAbsolute` to the position, then the button; so move, down, up are three separate portal calls in order), 16 ms coalescing (never applies to Down/Up). The uinput pen path is unchanged and not involved without the opt-in.

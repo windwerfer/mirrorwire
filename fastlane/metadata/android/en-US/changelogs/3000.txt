@@ -1,0 +1,1 @@
+0.3.0: Pen only option (ignore fingers), minimum bitrate slider, saved menu choices (PowerPoint mode, 1:1, fullscreen), correct colours (BT.601 labelled), smoother pen cursor, short taps on the presenter now click. Protocol 14: update presenter, desktop viewer and this app together; 0.2.x is not compatible.

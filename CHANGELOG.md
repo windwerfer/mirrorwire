@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-01)
+
+Protocol 12 -> 14: **0.3.0 is not compatible with 0.2.x. Update the presenter, the desktop viewer and the Android APK together.** (Version 0.3.0 rather than 0.2.3 because the wire protocol changed twice, a breaking change in 0.x.)
+
 ### Breaking
 - Protocol version 14: the video's colours are defined as BT.601 limited range and labelled in
   the stream. **Update the presenter, the desktop viewer and the Android viewer together.**

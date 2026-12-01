@@ -23,9 +23,9 @@ Repo: https://github.com/windwerfer/mirrorwire.git
 # the pinned Cargo.lock; the craft-libs git dependency is Apache-2.0, pinned by commit).
 
 Builds:
-  - versionName: 0.2.2
-    versionCode: 2002
-    commit: v0.2.2
+  - versionName: 0.3.0
+    versionCode: 3000
+    commit: v0.3.0
     # The recipe pins the same inputs as packaging/fdroid/README.md "Reproducible build".
     sudo:
       - apt-get update
@@ -52,5 +52,5 @@ AllowedAPKSigningKeys: 4757b5b651b55f9f8e74f0f1202f0f367a0d16d2d74c46a9bf801c9be
 UpdateCheckMode: Tags ^v[0-9.]+$
 UpdateCheckData: Cargo.toml|version_code\s*=\s*(\d+)|.|\nversion\s*=\s*"(\d+\.\d+\.\d+)"
 AutoUpdateMode: Version
-CurrentVersion: 0.2.2
-CurrentVersionCode: 2002
+CurrentVersion: 0.3.0
+CurrentVersionCode: 3000
