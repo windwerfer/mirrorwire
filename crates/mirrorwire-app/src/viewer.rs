@@ -8,7 +8,7 @@ use mirrorwire_net::diag::{ConnectStepId, ConnectTrace, HANDSHAKE_TIMEOUT};
 use mirrorwire_net::identity::Identity;
 use mirrorwire_net::pairing::ConnectInfo;
 pub use mirrorwire_net::reconnect::ReconnectPolicy;
-use mirrorwire_net::reconnect::{reconnect_viewer, Reconnect};
+use mirrorwire_net::reconnect::{reconnect_viewer, run_sessions, SessionEnd};
 use mirrorwire_net::transport::{ms, ViewerSession};
 use mirrorwire_proto::clock::{now_us, ClockSync};
 use mirrorwire_proto::control::StreamInfo;
@@ -210,17 +210,10 @@ fn flush_backlog<T>(rx: &Receiver<T>) -> usize {
 type Summary = (Totals, StageStats, f64);
 type Frames = (Sender<DisplayFrame>, Receiver<DisplayFrame>);
 
-/// One session's result: the summary, and whether the presenter (not the user) ended it.
-struct SessionEnd {
-    summary: Summary,
-    peer_gone: bool,
-    reason: String,
-}
-
 /// Connect, run sessions, and (if asked) reach the presenter again after it ended one.
 async fn drive(
     identity: Arc<Identity>,
-    mut target: ConnectInfo,
+    target: ConnectInfo,
     opts: ViewerOptions,
     status: Arc<Mutex<ViewerStatus>>,
     frames: Frames,
@@ -228,7 +221,7 @@ async fn drive(
     on_frame: Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Result<Summary> {
     let trace = status.lock_ok().trace.clone();
-    let mut conn = ViewerSession::connect_traced(
+    let conn = ViewerSession::connect_traced(
         &identity,
         &target,
         &opts.name,
@@ -237,45 +230,53 @@ async fn drive(
         HANDSHAKE_TIMEOUT,
     )
     .await?;
-    loop {
-        let end = run_session(
-            conn,
-            &target,
-            opts.clone(),
-            status.clone(),
-            frames.clone(),
-            stop.clone(),
-            on_frame.clone(),
-        )
-        .await?;
-        let Some(policy) = opts.reconnect.filter(|_| end.peer_gone) else {
-            return Ok(end.summary);
-        };
-        {
-            let mut s = status.lock_ok();
-            s.control = None;
-            s.cursor = None;
-        }
-        let trace = status.lock_ok().trace.clone();
-        let show = |m: Option<String>| status.lock_ok().reconnecting = m;
-        match reconnect_viewer(
-            &identity,
-            &mut target,
-            &opts.name,
-            opts.display,
-            &trace,
-            &stop,
-            policy,
-            &end.reason,
-            &show,
-        )
-        .await
-        {
-            Reconnect::Up(c) => conn = *c,
-            Reconnect::Stopped => return Ok(end.summary),
-            Reconnect::GaveUp(msg) => return Err(anyhow!(msg)),
-        }
-    }
+    // `run` and `again` both need the target (`again` may move it to a new port).
+    let target = Mutex::new(target);
+    let (target, status, identity, opts, stop, frames, on_frame) = (
+        &target, &status, &identity, &opts, &stop, &frames, &on_frame,
+    );
+    run_sessions(
+        conn,
+        opts.reconnect,
+        |conn| async move {
+            let t = target.lock_ok().clone();
+            run_session(
+                conn,
+                &t,
+                opts.clone(),
+                status.clone(),
+                frames.clone(),
+                stop.clone(),
+                on_frame.clone(),
+            )
+            .await
+        },
+        |reason, policy| async move {
+            {
+                let mut s = status.lock_ok();
+                s.control = None;
+                s.cursor = None;
+            }
+            let trace = status.lock_ok().trace.clone();
+            let show = |m: Option<String>| status.lock_ok().reconnecting = m;
+            let mut t = target.lock_ok().clone();
+            let r = reconnect_viewer(
+                identity,
+                &mut t,
+                &opts.name,
+                opts.display,
+                &trace,
+                stop,
+                policy,
+                &reason,
+                &show,
+            )
+            .await;
+            *target.lock_ok() = t;
+            r
+        },
+    )
+    .await
 }
 
 async fn run_session(
@@ -286,7 +287,7 @@ async fn run_session(
     (frames_tx, frames_drain): Frames,
     stop: Arc<AtomicBool>,
     on_frame: Option<Arc<dyn Fn() + Send + Sync>>,
-) -> Result<SessionEnd> {
+) -> Result<SessionEnd<Summary>> {
     let trace = status.lock_ok().trace.clone();
     tracing::info!(
         "connected to {} ({}x{}@{} {} via {})",
@@ -479,7 +480,7 @@ async fn run_session(
     }
     status.lock_ok().connected = false;
     Ok(SessionEnd {
-        summary: (totals, all, elapsed),
+        value: (totals, all, elapsed),
         peer_gone,
         reason: close_reason.unwrap_or_default(),
     })

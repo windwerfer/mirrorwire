@@ -47,6 +47,47 @@ pub enum Reconnect<T> {
     GaveUp(String),
 }
 
+/// One finished session: what the caller returns, and whether the presenter (not the user)
+/// ended it.
+pub struct SessionEnd<T> {
+    pub value: T,
+    /// The presenter closed the connection: worth reconnecting. `false` for the user's stop,
+    /// a local failure.
+    pub peer_gone: bool,
+    /// Why, for the log.
+    pub reason: String,
+}
+
+/// Run sessions one after the other: `run` takes a connected session to its end, `again`
+/// reaches the presenter again (see [`reconnect_viewer`]). With `policy == None` the viewer
+/// ends with its first session (the headless `view` command). Used by the desktop and the
+/// Android viewer.
+pub async fn run_sessions<S, T, R, RFut, A, AFut>(
+    first: S,
+    policy: Option<ReconnectPolicy>,
+    mut run: R,
+    mut again: A,
+) -> anyhow::Result<T>
+where
+    R: FnMut(S) -> RFut,
+    RFut: Future<Output = anyhow::Result<SessionEnd<T>>>,
+    A: FnMut(String, ReconnectPolicy) -> AFut,
+    AFut: Future<Output = Reconnect<S>>,
+{
+    let mut session = first;
+    loop {
+        let end = run(session).await?;
+        let Some(policy) = policy.filter(|_| end.peer_gone) else {
+            return Ok(end.value);
+        };
+        match again(end.reason, policy).await {
+            Reconnect::Up(next) => session = *next,
+            Reconnect::Stopped => return Ok(end.value),
+            Reconnect::GaveUp(msg) => return Err(anyhow::anyhow!(msg)),
+        }
+    }
+}
+
 /// An error that more attempts cannot fix: the presenter said no, or it is another presenter
 /// than the pinned one. (Not [`crate::diag::is_logical_reject`]: its word search also
 /// matches the "no answer" text of a plain timeout, which is exactly what to retry.)
@@ -394,5 +435,78 @@ mod tests {
             "No answer from 1.2.3.4:5 (UDP). timed out waiting for pairing / stream info. fingerprint"
         )));
         assert!(!is_final_refusal(&e("connection reset by peer")));
+    }
+
+    fn end(peer_gone: bool, n: u32) -> anyhow::Result<SessionEnd<u32>> {
+        Ok(SessionEnd {
+            value: n,
+            peer_gone,
+            reason: "closed".into(),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_session_the_presenter_ended_is_followed_by_the_next_one() {
+        let runs = AtomicU32::new(0);
+        let r = run_sessions(
+            1u32,
+            Some(policy()),
+            |s| {
+                let n = runs.fetch_add(1, Ordering::Relaxed) + 1;
+                // The first two sessions end by the presenter, the third by the user.
+                std::future::ready(end(n < 3, s))
+            },
+            |_, _| std::future::ready(Reconnect::Up(Box::new(runs.load(Ordering::Relaxed) + 10))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(runs.load(Ordering::Relaxed), 3);
+        assert_eq!(r, 12, "the last session's value");
+    }
+
+    #[tokio::test]
+    async fn without_a_policy_the_viewer_ends_with_its_session() {
+        let again = AtomicU32::new(0);
+        let r = run_sessions(
+            1u32,
+            None,
+            |s| std::future::ready(end(true, s)),
+            |_, _| {
+                again.fetch_add(1, Ordering::Relaxed);
+                std::future::ready(Reconnect::Stopped)
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!((r, again.load(Ordering::Relaxed)), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn the_users_own_stop_does_not_reconnect() {
+        let again = AtomicU32::new(0);
+        run_sessions(
+            1u32,
+            Some(policy()),
+            |s| std::future::ready(end(false, s)),
+            |_, _| {
+                again.fetch_add(1, Ordering::Relaxed);
+                std::future::ready(Reconnect::Stopped)
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(again.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn giving_up_is_an_error_for_the_window() {
+        let r = run_sessions(
+            1u32,
+            Some(policy()),
+            |s| std::future::ready(end(true, s)),
+            |_, _| std::future::ready(Reconnect::GaveUp("did not come back".into())),
+        )
+        .await;
+        assert_eq!(r.unwrap_err().to_string(), "did not come back");
     }
 }
