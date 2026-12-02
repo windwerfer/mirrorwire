@@ -208,9 +208,8 @@ pub fn run(
                     overlay_note: None,
                     pen_mode: false,
                     view_mode: ViewMode::Video,
-                    video_paused_sent: None,
+                    choice_sync: Default::default(),
                     min_bitrate_kbps,
-                    min_bitrate_sent: None,
                     min_bitrate_note: None,
                     sampler: mirrorwire_proto::control::PenSampler::default(),
                     pen_pressure: None,
@@ -313,13 +312,12 @@ struct MirrorApp {
     pen_mode: bool,
     /// ☰ menu: show the video, or only a pen surface / the remote buttons (no video).
     view_mode: ViewMode,
-    /// `video_paused` last sent on this connection (`None` = not yet: send on connect).
-    video_paused_sent: Option<bool>,
+    /// What the current presenter session has been told of the choices above (video paused,
+    /// minimum bitrate, pen); sends them again to each new session.
+    choice_sync: mirrorwire_net::choices::ChoiceSync,
     /// ☰ "Minimum bitrate" (kbit/s, 0 = automatic; saved), asked of the presenter's adaptive
     /// bitrate (`min_bitrate`, protocol 13).
     min_bitrate_kbps: u32,
-    /// `min_bitrate` last sent on this connection (`None` = not yet: send on connect).
-    min_bitrate_sent: Option<u32>,
     /// Why the Minimum bitrate could not be saved (shown in the menu).
     min_bitrate_note: Option<String>,
     /// Stroke state and hover/move coalescing for the pen (`mirrorwire_proto::control`).
@@ -413,8 +411,6 @@ impl MirrorApp {
 
     fn connect(&mut self, ctx: &egui::Context, target: ConnectInfo) {
         let repaint = ctx.clone();
-        self.video_paused_sent = None;
-        self.min_bitrate_sent = None;
         self.error = None;
         self.scan = None;
         self.texture = None;

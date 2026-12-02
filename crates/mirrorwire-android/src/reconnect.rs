@@ -50,4 +50,21 @@ mod tests {
         assert!(!presenter_ended(Some(DECODER_STOPPED)));
         assert!(!presenter_ended(None), "the user's stop");
     }
+
+    /// The window's per-session choices (pen, no video, minimum bitrate) go only through the
+    /// shared `ChoiceSync`, so a reconnect sends them again. `app.rs` only compiles on
+    /// Android, so this reads its source (desktop twin: `mirrorwire-app/src/gui/video.rs`).
+    #[test]
+    fn the_session_choices_go_through_the_shared_sync() {
+        let code = include_str!("app.rs");
+        for direct in [
+            "Control::PenMode",
+            "Control::VideoPaused",
+            "Control::MinBitrate",
+        ] {
+            assert!(!code.contains(direct), "direct send of {direct}");
+        }
+        assert!(code.contains("self.choice_sync.sync("));
+        assert!(code.matches("self.sync_choices(").count() >= 2);
+    }
 }

@@ -71,13 +71,12 @@ struct ViewerApp {
     pen_mode: bool,
     /// ☰ menu: show the video, or only a pen surface / the remote buttons (no video).
     view_mode: ViewMode,
-    /// `video_paused` last sent on this connection (`None` = not yet: send on connect).
-    video_paused_sent: Option<bool>,
+    /// What the current presenter session has been told of the choices (video paused, minimum
+    /// bitrate, pen); sends them again to each new session.
+    choice_sync: mirrorwire_net::choices::ChoiceSync,
     /// ☰ "Minimum bitrate" (kbit/s, 0 = automatic; saved), asked of the presenter's adaptive
     /// bitrate (`min_bitrate`, protocol 13).
     min_bitrate_kbps: u32,
-    /// `min_bitrate` last sent on this connection (`None` = not yet: send on connect).
-    min_bitrate_sent: Option<u32>,
     /// Why the Minimum bitrate could not be saved (shown in the menu).
     min_bitrate_note: Option<String>,
     /// ☰ "Pen only" (saved): while Pen is on, finger and mouse touch is ignored, only the
@@ -176,9 +175,8 @@ impl ViewerApp {
             pen_only,
             pen_filter,
             view_mode: ViewMode::Video,
-            video_paused_sent: None,
+            choice_sync: Default::default(),
             min_bitrate_kbps,
-            min_bitrate_sent: None,
             min_bitrate_note: None,
             sampler: mirrorwire_proto::control::PenSampler::default(),
             pen_pressure: None,
@@ -201,8 +199,6 @@ impl ViewerApp {
         self.error = None;
         self.clear_picture();
         self.cursor_tex = None;
-        self.video_paused_sent = None;
-        self.min_bitrate_sent = None;
         self.target_name = target
             .name
             .clone()
@@ -411,28 +407,8 @@ impl ViewerApp {
     }
 
     fn video_ui(&mut self, ui: &mut egui::Ui, status: &session::Status) {
-        // Tell the presenter whether we show video (again after every reconnect).
-        let want_pause = self.view_mode != ViewMode::Video;
-        if status.control.is_none() {
-            // Between sessions (connecting, or reconnecting after the presenter ended one): the
-            // next one starts without our choices, so send them again once it is up.
-            self.video_paused_sent = None;
-            self.min_bitrate_sent = None;
-        }
-        if let Some(tx) = &status.control {
-            if self.video_paused_sent != Some(want_pause) {
-                let _ =
-                    tx.send(mirrorwire_proto::control::Control::VideoPaused { paused: want_pause });
-                self.video_paused_sent = Some(want_pause);
-            }
-            // The ☰ "Minimum bitrate" (protocol 13): a new connection starts at automatic.
-            if self.min_bitrate_sent != Some(self.min_bitrate_kbps) {
-                let _ = tx.send(mirrorwire_proto::control::Control::MinBitrate {
-                    kbps: self.min_bitrate_kbps,
-                });
-                self.min_bitrate_sent = Some(self.min_bitrate_kbps);
-            }
-        }
+        // Tell the presenter what we chose (again for every new session, after a reconnect).
+        self.sync_choices(status);
         let rect = ui.max_rect();
         ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
         let mut picture_rect: Option<egui::Rect> = None;
@@ -822,9 +798,20 @@ impl ViewerApp {
             return;
         }
         self.pen_mode = on;
-        if let Some(tx) = &status.control {
-            let _ = tx.send(mirrorwire_proto::control::Control::PenMode { on });
-        }
+        // At once (before any stroke of this frame), not on the next frame.
+        self.sync_choices(status);
+    }
+
+    /// Send the session choices the current presenter session does not know yet (after a
+    /// reconnect that includes Pen: the new presenter asks its desktop for pointer permission
+    /// again).
+    fn sync_choices(&mut self, status: &session::Status) {
+        let want = mirrorwire_net::choices::Choices {
+            video_paused: self.view_mode != ViewMode::Video,
+            min_bitrate_kbps: self.min_bitrate_kbps,
+            pen_mode: self.pen_mode,
+        };
+        self.choice_sync.sync(status.control.as_ref(), want);
     }
 
     /// Switch the video area's mode. The pen is on exactly in "Wacom pen" mode (switching into

@@ -42,28 +42,8 @@ impl MirrorApp {
             }
         }
         let status = handle.status.lock_ok().clone();
-        // Tell the presenter whether we show video (again after every reconnect).
-        let want_pause = self.view_mode != ViewMode::Video;
-        if status.control.is_none() {
-            // No session (connecting, or reconnecting after the presenter ended it): the next
-            // one starts without our choice, so send it again once it is up.
-            self.video_paused_sent = None;
-            self.min_bitrate_sent = None;
-        }
-        if let Some(tx) = &status.control {
-            if self.video_paused_sent != Some(want_pause) {
-                let _ =
-                    tx.send(mirrorwire_proto::control::Control::VideoPaused { paused: want_pause });
-                self.video_paused_sent = Some(want_pause);
-            }
-            // The ☰ "Minimum bitrate" (protocol 13): a new connection starts at automatic.
-            if self.min_bitrate_sent != Some(self.min_bitrate_kbps) {
-                let _ = tx.send(mirrorwire_proto::control::Control::MinBitrate {
-                    kbps: self.min_bitrate_kbps,
-                });
-                self.min_bitrate_sent = Some(self.min_bitrate_kbps);
-            }
-        }
+        // Tell the presenter what we chose (again for every new session, after a reconnect).
+        self.sync_choices(&status);
 
         let rect = ui.max_rect();
         ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
@@ -377,9 +357,20 @@ impl MirrorApp {
             return;
         }
         self.pen_mode = on;
-        if let Some(tx) = &status.control {
-            let _ = tx.send(mirrorwire_proto::control::Control::PenMode { on });
-        }
+        // At once (before any stroke of this frame), not on the next frame.
+        self.sync_choices(status);
+    }
+
+    /// Send the session choices the current presenter session does not know yet (after a
+    /// reconnect that includes Pen: the new presenter asks its desktop for pointer permission
+    /// again).
+    fn sync_choices(&mut self, status: &crate::viewer::ViewerStatus) {
+        let want = mirrorwire_net::choices::Choices {
+            video_paused: self.view_mode != ViewMode::Video,
+            min_bitrate_kbps: self.min_bitrate_kbps,
+            pen_mode: self.pen_mode,
+        };
+        self.choice_sync.sync(status.control.as_ref(), want);
     }
 
     /// Switch the video area's mode. The pen is on exactly in "Wacom pen" mode (switching
@@ -604,4 +595,26 @@ fn remote_only_buttons(ctx: &egui::Context, status: &crate::viewer::ViewerStatus
                 });
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    /// Both viewers send their per-session choices only through `ChoiceSync` (so a reconnect
+    /// re-sends them); a direct `PenMode`/`VideoPaused`/`MinBitrate` send here would bring
+    /// the bug back. The Android twin of this test is in `mirrorwire-android/src/app.rs`.
+    #[test]
+    fn the_session_choices_go_through_the_shared_sync() {
+        let src = include_str!("video.rs");
+        let code = src.split("#[cfg(test)]").next().unwrap();
+        for direct in [
+            "Control::PenMode",
+            "Control::VideoPaused",
+            "Control::MinBitrate",
+        ] {
+            assert!(!code.contains(direct), "direct send of {direct}");
+        }
+        assert!(code.contains("self.choice_sync.sync("));
+        // Every frame, and at once when Pen changes.
+        assert!(code.matches("self.sync_choices(").count() >= 2);
+    }
 }
