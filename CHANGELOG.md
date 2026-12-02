@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Fixed
+- Presenter: **Stop while the screen-share dialog is open now cancels the start.** Before,
+  `PortalSource::open` waited for the unanswered xdg-desktop-portal dialog (ScreenCast, or the
+  combined RemoteDesktop one) and Stop could not interrupt it; the next Start only said it was
+  waiting. Now Stop closes the portal session (which ends the dialog), the window leaves the
+  starting state as "stopped" (not a failure), and a new Start works at once and asks again.
+  A refused or failed plain ScreenCast start also closes its session now instead of leaving it
+  open. **Protocol unchanged (14)**; rebuild the presenter.
 - Both viewers (desktop and Android): **Pen mode is sent again after a reconnect**. When the
   presenter restarted and the viewer followed it, the window still showed Pen on but the new
   presenter session did not know: its pointer-permission dialog only came with the first stroke
