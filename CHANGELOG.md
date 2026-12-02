@@ -13,6 +13,9 @@
   unchanged (14)**; rebuild the desktop viewer and the Android APK.
 
 ### Changed
+- README restructured (MIR-19): short description, two teaser illustrations
+  (`docs/images/`), three feature boxes, a compact feature list; build, layout, options, usage
+  details, testing, status and limitations moved unchanged to the new `BUILD.md`. Docs only.
 - Start screen: the **Viewer** button (the one right under "Presenter") is now as big as the
   Presenter button (320 x 72, large bold label); before it was a small 160 x 28 button. The
   Presenter button and the Miracast button are unchanged. Desktop GUI only (the layout is

@@ -6,7 +6,7 @@ Thanks for helping. Before you start:
    privileges, no new Flatpak permissions, no weakening of the pinned-certificate + pairing-code
    security model, protocol changes only with a version bump.
 2. Skim **[docs/agents/architecture.md](docs/agents/architecture.md)** and the code you will touch.
-3. Build and run as described in [README.md](README.md) (Fedora presenter, macOS viewer, or
+3. Build and run as described in [BUILD.md](BUILD.md) (Fedora presenter, macOS viewer, or
    both on one Linux box with the test pattern).
 4. Before you push or open a pull request, run the gates:
 

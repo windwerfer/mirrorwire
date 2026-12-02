@@ -1,5 +1,10 @@
 # HANDOFF
 
+## README restructure, MIR-19 (2026-12-02, docs only; no release, no tag, no version bump)
+- README.md is now: badges, 2-sentence description, two teaser images (`docs/images/mirror.jpg`, `pen.jpg`, ~104 KB each, q90 progressive from the 168 KB originals, AI-generated illustrations, not store screenshots), 3 feature boxes (Mirror or extend; Pen and presenter remote; Low latency, encrypted), compact "More features", then Downloads, Security, License, Firewall, Troubleshooting, a 4-line "Building and development" pointer, Contributing.
+- New `BUILD.md` holds the moved text unchanged: how it works, Android build, layout, Using the apps (Android viewer, start screen, Flatpak permissions, renderer), presenter build/options/cursor/FEC/adaptive bitrate, pen pressure, macOS viewer, testing, status table, known limitations. Only link fixed: Firewall now `README.md#firewall`. CONTRIBUTING.md points at BUILD.md. Other docs point at `packaging/fdroid/README.md`, unaffected.
+- Not checked: how GitHub renders it (see the final report for the post-push check).
+
 ## Local pen dot in pen mode (2026-12-02, Unreleased; no release, no tag, no version bump)
 - Latency budget (traced, estimate, NOT measured on hardware), viewer pen -> what the tablet sees:
   1. Input sample -> send: egui repaints on events; `PenSampler` coalesces moves to >=16 ms (`proto/control.rs` `MIN_MOVE_GAP`), retry repaint at the gate end. Stream write is immediate. ~0-16 ms (+ vsync 0-16).
