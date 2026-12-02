@@ -232,6 +232,29 @@ pub fn pointer_in_rect(px: f32, py: f32, rect: (f32, f32, f32, f32)) -> Option<(
     Some((f((px - l) / w), f((py - t) / h)))
 }
 
+/// Where the viewers draw their own pen dot (pen mode only): at the input position of this very
+/// frame, mapped through the same picture rectangle as [`pointer_in_rect`], with no wait for the
+/// presenter's cursor datagram or for a video frame (the round trip is capture, encode, network,
+/// decode). `None` when pen mode is off, no position is known, or the pointer is neither over the
+/// picture's surface nor holding a stroke. The result is clamped into the rectangle.
+pub fn local_pen_mark(
+    pen_mode: bool,
+    pos: Option<(f32, f32)>,
+    over: bool,
+    stroke_down: bool,
+    rect: (f32, f32, f32, f32),
+) -> Option<(f32, f32)> {
+    if !pen_mode || !(over || stroke_down) {
+        return None;
+    }
+    let (px, py) = pos?;
+    let (l, t, w, h) = rect;
+    if ![px, py, l, t, w, h].iter().all(|v| v.is_finite()) || w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    Some((px.clamp(l, l + w), py.clamp(t, t + h)))
+}
+
 /// What the viewers' pen mode turns the local pointer into: one copy for the desktop and the
 /// Android viewer. A press sends `Down`, a release `Up`, and every other position sends `Move`,
 /// **also while nothing is pressed** (hover: the presenter's cursor follows the pen in
@@ -508,6 +531,43 @@ impl Control {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_local_pen_mark_is_at_the_input_position_with_no_presenter_data() {
+        // Only the input position and the picture rectangle go in: no cursor datagram, no frame.
+        let r = (100.0, 50.0, 800.0, 450.0);
+        assert_eq!(
+            local_pen_mark(true, Some((300.0, 200.0)), true, false, r),
+            Some((300.0, 200.0))
+        );
+        // Same mapping as what send_pen puts on the wire.
+        let (x, y) = pointer_in_rect(300.0, 200.0, r).unwrap();
+        assert_eq!(x, ((200.0f32 / 800.0) * 65535.0).round() as u16);
+        assert_eq!(y, ((150.0f32 / 450.0) * 65535.0).round() as u16);
+        // Held stroke leaving the surface stays clamped to its edge.
+        assert_eq!(
+            local_pen_mark(true, Some((2000.0, -5.0)), false, true, r),
+            Some((900.0, 50.0))
+        );
+    }
+
+    #[test]
+    fn the_local_pen_mark_is_only_shown_in_pen_mode_over_the_picture() {
+        let r = (0.0, 0.0, 100.0, 100.0);
+        let p = Some((10.0, 10.0));
+        assert_eq!(local_pen_mark(false, p, true, true, r), None);
+        assert_eq!(local_pen_mark(true, None, true, false, r), None);
+        assert_eq!(local_pen_mark(true, p, false, false, r), None);
+        assert_eq!(
+            local_pen_mark(true, Some((f32::NAN, 1.0)), true, false, r),
+            None
+        );
+        assert_eq!(
+            local_pen_mark(true, p, true, false, (0.0, 0.0, 0.0, 10.0)),
+            None
+        );
+        assert!(local_pen_mark(true, p, true, false, r).is_some());
+    }
+
     // --- PenSampler: hover (pen in proximity, tip up) must reach the presenter ---
 
     fn at(t0: std::time::Instant, ms: u64) -> std::time::Instant {

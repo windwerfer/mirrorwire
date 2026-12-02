@@ -81,4 +81,19 @@ mod tests {
         assert!(code.contains("self.choice_sync.sync("));
         assert!(code.matches("self.sync_choices(").count() >= 2);
     }
+
+    /// The local pen dot is drawn from the input position through the shared helper, after the
+    /// pen is sent, and does not read the presenter's cursor or a video frame.
+    #[test]
+    fn the_local_pen_dot_is_drawn_from_input_only() {
+        let src = include_str!("app.rs");
+        let code = src.split("#[cfg(test)]").next().unwrap();
+        assert!(code.contains("self.draw_pen_mark("));
+        let body = code.split("fn draw_pen_mark(").nth(1).unwrap();
+        let body = body.split("\n    }\n").next().unwrap();
+        assert!(body.contains("local_pen_mark("));
+        for stale in ["cursor", "texture", "status"] {
+            assert!(!body.contains(stale), "pen dot depends on {stale}");
+        }
+    }
 }

@@ -209,6 +209,7 @@ impl MirrorApp {
         if !menu_was_open || self.sampler.is_down() {
             self.send_pen(&ctx, &response, picture_rect, &status);
         }
+        self.draw_pen_mark(&ctx, ui, &response, picture_rect);
         // Never call Response methods inside `ctx.input(..)`: on a click,
         // `double_clicked()` takes the context lock again, and a nested read
         // lock deadlocks as soon as the decode thread is waiting to write
@@ -477,6 +478,41 @@ impl MirrorApp {
         });
     }
 
+    /// The viewer's own pen dot at the input position of this frame (pen mode only): drawn at
+    /// once, with no round trip through the presenter (inject, capture, encode, network, decode).
+    /// The presenter's cursor, which arrives later, is drawn dimmed in pen mode.
+    fn draw_pen_mark(
+        &self,
+        ctx: &egui::Context,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        picture: Option<egui::Rect>,
+    ) {
+        let Some(pic) = picture else { return };
+        let pos = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
+        let Some((x, y)) = mirrorwire_proto::control::local_pen_mark(
+            self.pen_mode,
+            pos.map(|p| (p.x, p.y)),
+            response.contains_pointer(),
+            self.sampler.is_down(),
+            (pic.left(), pic.top(), pic.width(), pic.height()),
+        ) else {
+            return;
+        };
+        let c = egui::pos2(x, y);
+        let painter = ui.painter().with_clip_rect(pic);
+        painter.circle_filled(
+            c,
+            7.0,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 140),
+        );
+        painter.circle_stroke(
+            c,
+            7.0,
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(20, 20, 20)),
+        );
+    }
+
     /// The presenter's cursor as a textured quad over the video, mapped
     /// through the same rectangle the video is drawn in.
     fn draw_cursor(
@@ -510,7 +546,11 @@ impl MirrorApp {
                 tex.id(),
                 egui::Rect::from_min_size(egui::pos2(r.x, r.y), egui::vec2(r.w, r.h)),
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
+                if self.pen_mode {
+                    egui::Color32::from_white_alpha(90)
+                } else {
+                    egui::Color32::WHITE
+                },
             );
         }
     }
@@ -616,5 +656,20 @@ mod tests {
         assert!(code.contains("self.choice_sync.sync("));
         // Every frame, and at once when Pen changes.
         assert!(code.matches("self.sync_choices(").count() >= 2);
+    }
+
+    /// The local pen dot is drawn from the input position through the shared helper, after the
+    /// pen is sent, and does not read the presenter's cursor or a video frame.
+    #[test]
+    fn the_local_pen_dot_is_drawn_from_input_only() {
+        let src = include_str!("video.rs");
+        let code = src.split("#[cfg(test)]").next().unwrap();
+        assert!(code.contains("self.draw_pen_mark("));
+        let body = code.split("fn draw_pen_mark(").nth(1).unwrap();
+        let body = body.split("\n    }\n").next().unwrap();
+        assert!(body.contains("local_pen_mark("));
+        for stale in ["cursor", "texture", "status"] {
+            assert!(!body.contains(stale), "pen dot depends on {stale}");
+        }
     }
 }

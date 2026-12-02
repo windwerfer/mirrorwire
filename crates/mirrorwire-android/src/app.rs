@@ -513,6 +513,7 @@ impl ViewerApp {
         if !finger_pending && (!menu_was_open || self.sampler.is_down()) {
             self.send_pen(ui.ctx(), &response, picture_rect, status);
         }
+        self.draw_pen_mark(ui.ctx(), ui, &response, picture_rect);
         if self.view_mode == ViewMode::Remote {
             remote_only_buttons(ui, rect, status);
         }
@@ -911,6 +912,41 @@ impl ViewerApp {
         });
     }
 
+    /// The viewer's own pen dot at the input position of this frame (pen mode only): drawn at
+    /// once, with no round trip through the presenter (inject, capture, encode, network, decode).
+    /// The presenter's cursor, which arrives later, is drawn dimmed in pen mode.
+    fn draw_pen_mark(
+        &self,
+        ctx: &egui::Context,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        picture: Option<egui::Rect>,
+    ) {
+        let Some(pic) = picture else { return };
+        let pos = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
+        let Some((x, y)) = mirrorwire_proto::control::local_pen_mark(
+            self.pen_mode,
+            pos.map(|p| (p.x, p.y)),
+            response.contains_pointer(),
+            self.sampler.is_down(),
+            (pic.left(), pic.top(), pic.width(), pic.height()),
+        ) else {
+            return;
+        };
+        let c = egui::pos2(x, y);
+        let painter = ui.painter().with_clip_rect(pic);
+        painter.circle_filled(
+            c,
+            7.0,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 140),
+        );
+        painter.circle_stroke(
+            c,
+            7.0,
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(20, 20, 20)),
+        );
+    }
+
     /// The presenter's cursor as a textured quad over the video (same
     /// mapping as the desktop viewer). Drawn inside this app's own surface,
     /// so no overlay permission is involved.
@@ -945,7 +981,11 @@ impl ViewerApp {
                 tex.id(),
                 egui::Rect::from_min_size(egui::pos2(r.x, r.y), egui::vec2(r.w, r.h)),
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
+                if self.pen_mode {
+                    egui::Color32::from_white_alpha(90)
+                } else {
+                    egui::Color32::WHITE
+                },
             );
         }
     }
