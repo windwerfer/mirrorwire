@@ -90,7 +90,8 @@ mod tests {
         let code = src.split("#[cfg(test)]").next().unwrap();
         assert!(code.contains("self.draw_pen_mark("));
         let body = code.split("fn draw_pen_mark(").nth(1).unwrap();
-        let body = body.split("\n    }\n").next().unwrap();
+        // Up to the next item (its doc comment); no line-ending assumptions (Windows CRLF).
+        let body = body.split("/// The presenter's cursor").next().unwrap();
         assert!(body.contains("local_pen_mark("));
         for stale in ["cursor", "texture", "status"] {
             assert!(!body.contains(stale), "pen dot depends on {stale}");
