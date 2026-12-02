@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+- Start screen: the **Viewer** button (the one right under "Presenter") is now as big as the
+  Presenter button (320 x 72, large bold label); before it was a small 160 x 28 button. The
+  Presenter button and the Miracast button are unchanged. Desktop GUI only (the layout is
+  shared by all desktop platforms). **Protocol unchanged (14)**; rebuild the desktop app.
+
 ### Fixed
 - Presenter: **Stop while the screen-share dialog is open now cancels the start.** Before,
   `PortalSource::open` waited for the unanswered xdg-desktop-portal dialog (ScreenCast, or the

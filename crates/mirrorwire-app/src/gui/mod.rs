@@ -105,6 +105,10 @@ impl ResolvedRenderer {
 /// The start-screen button text (decision D22: "Miracast" only descriptively).
 pub(crate) const MIRACAST_BUTTON: &str = "View your Android device (Miracast-compatible)";
 
+/// Start-screen button size shared by "Presenter" and the "Viewer" button right under it
+/// (owner request t361u: the Viewer button is as big as the Presenter button).
+const HOME_MAIN_BUTTON: egui::Vec2 = egui::vec2(320.0, 72.0);
+
 enum Screen {
     Home,
     Present,
@@ -557,7 +561,7 @@ impl MirrorApp {
         ui.weak(format!("Log: {}", self.log.path().display()));
     }
 
-    /// Start screen (D21): a large Presenter button, a small Viewer button, the Miracast
+    /// Start screen (D21): a large Presenter button, a Viewer button of the same size, the Miracast
     /// button (feature `miracast`), and the rarely needed settings under "Advanced".
     fn home_ui(&mut self, ui: &mut egui::Ui) {
         ui.add_space(40.0);
@@ -567,7 +571,7 @@ impl MirrorApp {
             let present = ui.add_enabled(
                 PRESENT_AVAILABLE,
                 egui::Button::new(egui::RichText::new("Presenter").size(24.0).strong())
-                    .min_size(egui::vec2(320.0, 72.0)),
+                    .min_size(HOME_MAIN_BUTTON),
             );
             if present.clicked() {
                 self.start_presenting(ui.ctx());
@@ -580,7 +584,10 @@ impl MirrorApp {
             self.pen_rights_box(ui);
             ui.add_space(16.0);
             if ui
-                .add(egui::Button::new("Viewer").min_size(egui::vec2(160.0, 28.0)))
+                .add(
+                    egui::Button::new(egui::RichText::new("Viewer").size(24.0).strong())
+                        .min_size(HOME_MAIN_BUTTON),
+                )
                 .clicked()
             {
                 self.error = None;
@@ -999,6 +1006,16 @@ impl Drop for MirrorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewer_button_is_as_big_as_the_presenter_button() {
+        let src = include_str!("mod.rs");
+        let home = &src[src.find("fn home_ui").unwrap()..src.find("fn pen_rights_button").unwrap()];
+        // Presenter and Viewer both use the shared size; the Miracast button keeps its own.
+        assert_eq!(home.matches(".min_size(HOME_MAIN_BUTTON)").count(), 2);
+        assert!(home.contains("MIRACAST_BUTTON).min_size(egui::vec2(320.0, 32.0))"));
+        assert_eq!(HOME_MAIN_BUTTON, egui::vec2(320.0, 72.0));
+    }
 
     #[test]
     fn start_encoder_follows_the_build_and_the_setting() {
