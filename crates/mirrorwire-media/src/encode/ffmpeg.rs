@@ -709,17 +709,7 @@ impl FfmpegEncoder {
         let key = (raw.format, raw.width, raw.height);
         if self.scaler.as_ref().is_none_or(|s| s.src != key) {
             let same = raw.width == self.config.width && raw.height == self.config.height;
-            let flags = if same {
-                scaling::Flags::FAST_BILINEAR
-                    | scaling::Flags::ACCURATE_RND
-                    | scaling::Flags::FULL_CHR_H_INT
-                    | scaling::Flags::FULL_CHR_H_INP
-            } else {
-                scaling::Flags::LANCZOS
-                    | scaling::Flags::ACCURATE_RND
-                    | scaling::Flags::FULL_CHR_H_INT
-                    | scaling::Flags::FULL_CHR_H_INP
-            };
+            let flags = cpu_convert_flags(same);
             let ctx = scaling::Context::get(
                 raw.format.to_ffmpeg(),
                 raw.width,
@@ -774,6 +764,22 @@ impl FfmpegEncoder {
         }
         self.last_convert_us = now_us().saturating_sub(t0);
         Ok(())
+    }
+}
+
+/// swscale flags for the BGRx -> YUV420P conversion. Same size: plain `BILINEAR`, which puts each
+/// chroma sample at the centre of its 2x2 luma block, exactly where the viewers' linear chroma
+/// sampling (GL `LINEAR`, swscale bicubic) reads it. `FAST_BILINEAR` was used before: it picks
+/// one or two source pixels unevenly and shifted the chroma by about 0.9 luma pixels to the
+/// right, which shows as colour fringes on one-pixel stems (text).
+fn cpu_convert_flags(same_size: bool) -> scaling::Flags {
+    let chroma = scaling::Flags::ACCURATE_RND
+        | scaling::Flags::FULL_CHR_H_INT
+        | scaling::Flags::FULL_CHR_H_INP;
+    if same_size {
+        scaling::Flags::BILINEAR | chroma
+    } else {
+        scaling::Flags::LANCZOS | chroma
     }
 }
 
@@ -835,6 +841,57 @@ fn format_vt_quality(qp: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A one-pixel red stem on black, converted like the encoder does: the chroma it leaves
+    /// must be centred on the 2x2 block (luma x = 2i + 0.5), the siting the viewers assume.
+    #[test]
+    fn cpu_conversion_puts_chroma_at_the_block_centre() {
+        let (w, h) = (32usize, 4usize);
+        let centroid = |sample: usize| {
+            let (mut total, mut moment) = (0.0f64, 0.0f64);
+            for x in 0..w {
+                let mut data = vec![0u8; w * h * 4];
+                for row in data.chunks_mut(w * 4) {
+                    row[x * 4 + 2] = 255; // BGRx: red
+                }
+                let mut ctx = scaling::Context::get(
+                    PixelFormat::Bgrx.to_ffmpeg(),
+                    w as u32,
+                    h as u32,
+                    Pixel::YUV420P,
+                    w as u32,
+                    h as u32,
+                    cpu_convert_flags(true),
+                )
+                .unwrap();
+                let mut src = ffmpeg_next::frame::Video::new(
+                    PixelFormat::Bgrx.to_ffmpeg(),
+                    w as u32,
+                    h as u32,
+                );
+                let stride = src.stride(0);
+                for y in 0..h {
+                    src.data_mut(0)[y * stride..y * stride + w * 4]
+                        .copy_from_slice(&data[y * w * 4..(y + 1) * w * 4]);
+                }
+                let mut dst = ffmpeg_next::frame::Video::empty();
+                ctx.run(&src, &mut dst).unwrap();
+                let u = f64::from(dst.data(1)[sample]);
+                let dev = 128.0 - u;
+                total += dev;
+                moment += dev * x as f64;
+            }
+            moment / total
+        };
+        for sample in [5usize, 6, 7] {
+            let want = 2.0 * sample as f64 + 0.5;
+            let got = centroid(sample);
+            assert!(
+                (got - want).abs() < 0.15,
+                "chroma sample {sample}: centroid {got}, want {want}"
+            );
+        }
+    }
+
     use super::*;
 
     #[test]

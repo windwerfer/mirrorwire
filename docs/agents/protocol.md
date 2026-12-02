@@ -101,7 +101,10 @@ and every encoder says so in the SPS (VUI): `matrix_coefficients` 6 (SMPTE 170M)
 Hardware paths that choose the conversion themselves (Android's external texture) need the
 labels; without them the MTK tablet took HD video for BT.709. The viewers' own converters
 (swscale, `convert.rs`, the desktop and Android shaders, `yuv.rs`) always use BT.601 limited
-range. Tests: `colours_are_labelled_bt601_limited` in `mirrorwire-media/src/decode.rs`,
+range. Chroma siting: the presenter's CPU conversion centres each chroma sample on its 2x2
+luma block (swscale `BILINEAR`, test `cpu_conversion_puts_chroma_at_the_block_centre`), which
+is what the viewers' linear chroma sampling assumes; the SPS does not carry a chroma location.
+Tests: `colours_are_labelled_bt601_limited` in `mirrorwire-media/src/decode.rs`,
 `mirrorwire-android/src/yuv.rs`.
 
 ## 3a. Cursor as coordinates (`stream_info.cursor` = `separate`)

@@ -13,6 +13,13 @@
   unchanged (14)**; rebuild the desktop viewer and the Android APK.
 
 ### Changed
+- **Presenter: less colour fringing on text.** The CPU colour conversion (BGRx to 4:2:0, used
+  by x264) used swscale's `FAST_BILINEAR` at native size, which placed the chroma about 0.9
+  luma pixels right of where the viewers' linear chroma sampling expects it and sampled
+  unevenly, so one-pixel coloured stems (text, subpixel antialiasing) got coloured edges.
+  It now uses `BILINEAR` (chroma centred on its 2x2 block, matching the viewers); about
+  0.2 ms more per 1080p frame. Colour matrix and range were already consistent (BT.601
+  limited everywhere). **Protocol unchanged (14)**; rebuild the presenter only.
 - README restructured (MIR-19): short description, two teaser illustrations
   (`docs/images/`), three feature boxes, a compact feature list; build, layout, options, usage
   details, testing, status and limitations moved unchanged to the new `BUILD.md`. Docs only.
