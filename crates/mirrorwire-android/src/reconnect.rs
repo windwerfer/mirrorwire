@@ -30,6 +30,20 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// The presenter's cursor is an overlay: a pointer datagram repaints at once and skips the
+    /// video path (the code only compiles on Android, so this reads the source).
+    #[test]
+    fn a_pointer_datagram_repaints_without_waiting_for_a_video_frame() {
+        let code = include_str!("session.rs");
+        let at = code
+            .find("if session.handle_pointer_datagram(")
+            .expect("pointer branch");
+        let branch = &code[at..at + 200];
+        let repaint = branch.find("repaint()").expect("repaint call");
+        let skip = branch.find("continue;").expect("skips video reassembly");
+        assert!(repaint < skip);
+    }
+
     #[test]
     fn the_android_viewer_reconnects_every_second_for_five_minutes() {
         let p = policy().expect("reconnect is on");

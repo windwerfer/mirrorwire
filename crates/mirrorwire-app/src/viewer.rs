@@ -842,6 +842,22 @@ fn print_summary((totals, stats, secs): &(Totals, StageStats, f64)) {
 mod tests {
     use super::{viewer_ui, ViewerUi};
 
+    /// The presenter's cursor is an overlay: a pointer datagram repaints the window at once
+    /// and skips video reassembly, so a still or slow picture does not hold the cursor back.
+    #[test]
+    fn a_pointer_datagram_repaints_without_waiting_for_a_video_frame() {
+        let code = include_str!("viewer.rs");
+        let at = code
+            .find("if session.handle_pointer_datagram(")
+            .expect("pointer branch");
+        let branch = &code[at..at + 400];
+        let repaint = branch
+            .find("cb()")
+            .expect("repaint call in the pointer branch");
+        let skip = branch.find("continue;").expect("skips video reassembly");
+        assert!(repaint < skip, "repaint before skipping the video path");
+    }
+
     #[test]
     fn backlog_flush_empties_the_bounded_queue() {
         let (tx, rx) = crossbeam_channel::bounded::<u32>(super::DECODE_QUEUE);

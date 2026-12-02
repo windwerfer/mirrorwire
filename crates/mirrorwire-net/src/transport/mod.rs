@@ -91,6 +91,91 @@ mod tests {
     use std::time::Instant;
     use tokio::sync::mpsc;
 
+    /// The presenter's cursor is its own datagram per position change: no video frame is
+    /// needed to carry it, none is coalesced or rate limited on the way (the rate is whatever
+    /// the capture source reports, e.g. 60+ Hz), and the viewer applies each one as it arrives
+    /// (the caller then repaints the overlay, see the viewer wiring tests).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_cursor_position_is_its_own_datagram_without_any_video_frame() {
+        use mirrorwire_proto::cursor::PointerTool;
+        const MOVES: i32 = 120;
+        let dir = std::env::temp_dir().join(format!("mirrorwire-cursor60-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let presenter_id = Identity::generate().unwrap();
+        let (cursor_tx, cursor_rx) = mpsc::channel(256);
+        let presenter = Presenter::start(
+            &presenter_id,
+            PresenterConfig {
+                bind: "127.0.0.1:0".parse().unwrap(),
+                stream_info: StreamInfo {
+                    width: 64,
+                    height: 64,
+                    fps: 1,
+                    codec: "h264".into(),
+                    encoder: "test".into(),
+                    bitrate_kbps: 1,
+                    intra_refresh: false,
+                    cursor: CursorMode::Separate,
+                    fec: String::new(),
+                },
+                pairing_code: None,
+                config_dir: dir.clone(),
+                attempts: Default::default(),
+                cursor_events: Some(cursor_rx),
+                remote_keys: None,
+                fec: LinkControl::new(FecMode::Auto),
+            },
+            Arc::new(|| {}),
+        )
+        .unwrap();
+        let target = ConnectInfo {
+            addr: presenter.local_addr,
+            addrs: Vec::new(),
+            fingerprint: presenter_id.fingerprint(),
+            pairing_code: None,
+            name: None,
+        };
+        let viewer = ViewerSession::connect(&Identity::generate().unwrap(), &target, "test")
+            .await
+            .unwrap();
+        for i in 1..=MOVES {
+            let p = PointerUpdate {
+                seq: 0,
+                tool: PointerTool::Cursor,
+                visible: true,
+                x: i,
+                y: 2 * i,
+                frame_w: 1920,
+                frame_h: 1080,
+                image_id: 0,
+                capture_us: 1,
+            };
+            cursor_tx.send(CursorEvent::Pointer(p)).await.unwrap();
+        }
+        let mut seen = 0;
+        let mut last_seq = 0;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while seen < MOVES {
+                let d = viewer.conn.read_datagram().await.unwrap();
+                // A pointer datagram is consumed here and never reaches video reassembly.
+                assert!(
+                    viewer.handle_pointer_datagram(&d),
+                    "only pointers: no video was sent"
+                );
+                seen += 1;
+                let latest = viewer.cursor.lock().unwrap().latest().unwrap();
+                assert!(latest.seq > last_seq, "positions arrive in order");
+                last_seq = latest.seq;
+                assert_eq!((latest.x, latest.y), (seen, 2 * seen));
+            }
+        })
+        .await
+        .expect("all cursor positions arrive");
+        assert_eq!(viewer.cursor.lock().unwrap().updates, MOVES as u64);
+        assert_eq!(viewer.cursor.lock().unwrap().stale, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cursor_video_and_link_reports_reach_the_other_side() {
         use mirrorwire_proto::cursor::PointerTool;
