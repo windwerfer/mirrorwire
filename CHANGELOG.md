@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed
+- Android viewer: **follows a presenter that stops and starts again**, like the desktop viewer
+  (owner report t350u, the Android half). The APK ended the session with "connection closed"
+  and a frozen frame when the presenter went away, so the presenter's restart meant scanning
+  again. Now it shows "The presenter ended the session. Reconnecting to ... " (attempt and
+  seconds) over the dimmed last frame, retries every second for up to 5 minutes, finds a new
+  port by the pinned certificate fingerprint over mDNS, never follows another certificate, and
+  stops with the reason on a refusal or at the end of the window. The retry policy, the
+  refusal rules, the mDNS refresh and the loop are one shared implementation
+  (`mirrorwire_net::reconnect`) used by both viewers. The headless `view` command still ends
+  with the session. **Protocol unchanged (14)**; rebuild the Android APK (presenter and
+  desktop viewer: no change in behaviour).
+
 ## 0.3.0 (2026-12-01)
 
 Protocol 12 -> 14: **0.3.0 is not compatible with 0.2.x. Update the presenter, the desktop viewer and the Android APK together.** (Version 0.3.0 rather than 0.2.3 because the wire protocol changed twice, a breaking change in 0.x.)
