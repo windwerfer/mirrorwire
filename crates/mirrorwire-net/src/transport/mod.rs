@@ -611,6 +611,58 @@ mod tests {
         assert!(n <= 10, "{n} pen toggles got through");
     }
 
+    /// Bug 2: the presenter restarted (a new session knows nothing), the viewer window still
+    /// shows Pen and "no video" on. The shared sync sends both to the new session, with no
+    /// toggling. Two connections to one presenter stand for the two sessions: the presenter
+    /// resets its per-session state when a viewer leaves, as a restarted one starts fresh.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_viewers_choices_reach_the_next_session_after_a_reconnect() {
+        use crate::choices::{ChoiceSync, Choices};
+        use mirrorwire_proto::control::RemoteInput;
+        let dir = std::env::temp_dir().join(format!("mirrorwire-resend-{}", std::process::id()));
+        let (tx, mut rx) = mpsc::channel(64);
+        let (presenter, id) = test_presenter_with(&dir, FecMode::Off, Some(tx));
+        let mut paused = presenter.video_paused.clone();
+        let viewer_id = Identity::generate().unwrap();
+        let want = Choices {
+            video_paused: true,
+            min_bitrate_kbps: 8_000,
+            pen_mode: true,
+        };
+        let mut sync = ChoiceSync::default();
+        for session in 0..2 {
+            let viewer = ViewerSession::connect_traced(
+                &viewer_id,
+                &target_of(&presenter, &id),
+                "t",
+                test_display(),
+                &ConnectTrace::new(),
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+            // What the viewer's window does every frame, with the same choices both times.
+            let control = viewer.control_sender();
+            assert_eq!(sync.sync(Some(&control), want), 3, "session {session}");
+            let got = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap();
+            assert_eq!(got, Some(RemoteInput::PenMode(true)), "session {session}");
+            tokio::time::timeout(Duration::from_secs(5), paused.wait_for(|p| *p))
+                .await
+                .expect("video pause reaches the session")
+                .unwrap();
+            viewer.close();
+            // The presenter forgets a viewer that left: the next session starts at video on.
+            tokio::time::timeout(Duration::from_secs(5), paused.wait_for(|p| !*p))
+                .await
+                .expect("the pause resets when the viewer leaves")
+                .unwrap();
+            // The window sees the gap (no control) like it does while reconnecting.
+            sync.sync(None, want);
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn video_pause_follows_the_viewer_and_resets_when_it_leaves() {
         let dir = std::env::temp_dir().join(format!("mirrorwire-pause-{}", std::process::id()));
