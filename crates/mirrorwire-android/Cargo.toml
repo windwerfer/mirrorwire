@@ -19,14 +19,15 @@ workspace = true
 anyhow.workspace = true
 # FilmCraft's pure-Rust H.264 decoder: the software fallback (decision log 2026-11-15).
 mirrorwire-film = { path = "../mirrorwire-film" }
+# Not Android-only: the reconnect rules (reconnect.rs) are tested on the host.
+mirrorwire-net = { path = "../mirrorwire-net" }
+mirrorwire-proto = { path = "../mirrorwire-proto" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 bytes.workspace = true
 crossbeam-channel.workspace = true
 tokio.workspace = true
 tracing = { workspace = true, features = ["log"] }
-mirrorwire-proto = { path = "../mirrorwire-proto" }
-mirrorwire-net = { path = "../mirrorwire-net" }
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
 winit = { version = "0.30", default-features = false, features = ["android-native-activity", "rwh_06"] }
 ndk = { version = "0.9", features = ["media", "api-level-26"] }

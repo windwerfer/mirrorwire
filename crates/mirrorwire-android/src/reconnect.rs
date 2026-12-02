@@ -1,0 +1,53 @@
+//! What the Android viewer does when the presenter ends the session (it restarted): the same
+//! retry loop and rules as the desktop viewer (`mirrorwire_net::reconnect`), and the two
+//! decisions of the window that are plain logic, so they are tested on the host.
+
+use mirrorwire_net::reconnect::ReconnectPolicy;
+
+/// The Android viewer always reconnects (the desktop GUI too; only the headless `view`
+/// command does not): 1 s between attempts, up to 5 min.
+pub fn policy() -> Option<ReconnectPolicy> {
+    Some(ReconnectPolicy::default())
+}
+
+/// Which screen the window shows: the video (last frame, dimmed while reconnecting) or the
+/// connecting panel. A reconnecting viewer stays on the video.
+pub fn shows_video(connected: bool, reconnecting: bool) -> bool {
+    connected || reconnecting
+}
+
+/// Whether a closed session is the presenter's doing (worth reconnecting) or ours: the
+/// decoder stopping is a local failure and reconnecting would only repeat it.
+pub fn presenter_ended(close_reason: Option<&str>) -> bool {
+    close_reason.is_some_and(|r| r != DECODER_STOPPED)
+}
+
+/// The close reason when the decode thread went away.
+pub const DECODER_STOPPED: &str = "decoder stopped";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn the_android_viewer_reconnects_every_second_for_five_minutes() {
+        let p = policy().expect("reconnect is on");
+        assert_eq!(p.window, Duration::from_secs(300));
+        assert_eq!(p.interval, Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_reconnecting_viewer_keeps_the_video_screen() {
+        assert!(shows_video(true, false));
+        assert!(shows_video(false, true), "last frame under the overlay");
+        assert!(!shows_video(false, false));
+    }
+
+    #[test]
+    fn only_a_closed_connection_is_a_presenter_that_ended() {
+        assert!(presenter_ended(Some("connection lost: timed out")));
+        assert!(!presenter_ended(Some(DECODER_STOPPED)));
+        assert!(!presenter_ended(None), "the user's stop");
+    }
+}

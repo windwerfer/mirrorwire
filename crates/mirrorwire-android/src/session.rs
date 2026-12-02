@@ -10,6 +10,7 @@ use crossbeam_channel::{bounded, Receiver, RecvTimeoutError, Sender, TrySendErro
 use mirrorwire_net::diag::{ConnectStepId, ConnectTrace, HANDSHAKE_TIMEOUT};
 use mirrorwire_net::identity::Identity;
 use mirrorwire_net::pairing::ConnectInfo;
+use mirrorwire_net::reconnect::{reconnect_viewer, run_sessions, SessionEnd};
 use mirrorwire_net::transport::ViewerSession;
 use mirrorwire_proto::clock::now_us;
 use mirrorwire_proto::control::{Control, DisplayInfo, StreamInfo};
@@ -55,6 +56,9 @@ pub struct Status {
     pub pipeline: PipelineHud,
     /// `Bottleneck: <stage> - <rating>: <hint>`, same classifier as the desktop viewer.
     pub bottleneck: String,
+    /// Set while the presenter's session is over and the viewer tries to reach it again (what
+    /// the window says over the dimmed last frame; same text as the desktop viewer).
+    pub reconnecting: Option<String>,
 }
 
 /// Pipeline totals, written by the network loop, the decode thread and the UI.
@@ -171,6 +175,8 @@ pub fn spawn(
         .await;
         let mut s = status.lock().unwrap_or_else(|e| e.into_inner());
         s.connected = false;
+        s.reconnecting = None;
+        s.control = None;
         if let Err(e) = result {
             tracing::error!("viewer: {e:#}");
             s.error = Some(format!("{e:#}"));
@@ -182,12 +188,30 @@ pub fn spawn(
 }
 
 /// Picture hand-over between the decode thread and the UI.
+#[derive(Clone)]
 struct Channels {
     frames_tx: Sender<DecodedImage>,
     frames_drain: Receiver<DecodedImage>,
     recycle_rx: Receiver<Vec<u8>>,
 }
 
+/// What every session of one viewer shares.
+#[derive(Clone)]
+struct Params {
+    name: String,
+    display: DisplayInfo,
+    decoders: Vec<CodecEntry>,
+    gpu: bool,
+    force_software: bool,
+    status: Arc<Mutex<Status>>,
+    channels: Channels,
+    counters: Arc<PipelineCounters>,
+    stop: Arc<AtomicBool>,
+    repaint: Arc<dyn Fn() + Send + Sync>,
+}
+
+/// Connect, run sessions, and reach the presenter again after it ended one (it restarted):
+/// the loop, the policy and the rules are `mirrorwire_net::reconnect`, shared with desktop.
 #[allow(clippy::too_many_arguments)]
 async fn run(
     identity: Arc<Identity>,
@@ -208,7 +232,7 @@ async fn run(
         .unwrap_or_else(|e| e.into_inner())
         .trace
         .clone();
-    let session = ViewerSession::connect_traced(
+    let first = ViewerSession::connect_traced(
         &identity,
         &target,
         &name,
@@ -217,6 +241,77 @@ async fn run(
         HANDSHAKE_TIMEOUT,
     )
     .await?;
+    let p = Params {
+        name,
+        display,
+        decoders,
+        gpu,
+        force_software,
+        status,
+        channels,
+        counters,
+        stop,
+        repaint,
+    };
+    // `run` and `again` both need the target (`again` may move it to a new port).
+    let target = Mutex::new(target);
+    let (p, target, identity, trace) = (&p, &target, &identity, &trace);
+    run_sessions(
+        first,
+        crate::reconnect::policy(),
+        |session| async move { run_session(session, p).await },
+        |reason, policy| async move {
+            let t0 = target.lock().unwrap_or_else(|e| e.into_inner()).addr;
+            {
+                let mut s = p.status.lock().unwrap_or_else(|e| e.into_inner());
+                s.control = None;
+                s.cursor = None;
+                s.connected = false;
+                // At once, not after the first pause: the window never flashes the
+                // connecting panel.
+                s.reconnecting = Some(format!(
+                    "The presenter ended the session. Reconnecting to {} …",
+                    t0
+                ));
+            }
+            let show = |m: Option<String>| {
+                p.status
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .reconnecting = m;
+                (p.repaint)();
+            };
+            let mut t = target.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let r = reconnect_viewer(
+                identity, &mut t, &p.name, p.display, trace, &p.stop, policy, &reason, &show,
+            )
+            .await;
+            *target.lock().unwrap_or_else(|e| e.into_inner()) = t;
+            r
+        },
+    )
+    .await
+}
+
+/// One connected session, until the presenter or the user ends it.
+async fn run_session(session: ViewerSession, p: &Params) -> Result<SessionEnd<()>> {
+    let Params {
+        decoders,
+        gpu,
+        force_software,
+        status,
+        counters,
+        stop,
+        repaint,
+        ..
+    } = p;
+    let (gpu, force_software) = (*gpu, *force_software);
+    let channels = p.channels.clone();
+    let trace = status
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .trace
+        .clone();
     let info = session.stream_info.clone();
     tracing::info!(
         "connected: {}x{}@{} via {}",
@@ -249,6 +344,7 @@ async fn run(
     let decode_flush = decode_rx.clone();
     let control = session.control_sender();
     let verdict_control = control.clone();
+    let decoders_for_thread = decoders.clone();
     let dec_status = status.clone();
     let dec_need_key = need_keyframe.clone();
     let dec_trace = trace.clone();
@@ -266,7 +362,14 @@ async fn run(
                 repaint: dec_repaint,
                 counters: dec_counters,
             };
-            decode_loop(decode_rx, info, decoders, gpu, force_software, ctx)
+            decode_loop(
+                decode_rx,
+                info,
+                decoders_for_thread,
+                gpu,
+                force_software,
+                ctx,
+            )
         })?;
 
     let self_healing = session.stream_info.intra_refresh;
@@ -418,14 +521,22 @@ async fn run(
     decode_thread
         .join()
         .map_err(|_| anyhow!("decode thread panicked"))??;
-    if let Some(reason) = close_reason {
+    let user_stopped = stop.load(Ordering::Acquire);
+    let peer_gone = !user_stopped && crate::reconnect::presenter_ended(close_reason.as_deref());
+    if let Some(reason) = &close_reason {
         tracing::info!("connection closed: {reason}");
-        if !stop.load(Ordering::Acquire) {
+        // The presenter's end is not an error while the viewer reconnects (the window says so);
+        // a local failure is.
+        if !user_stopped && !peer_gone {
             status.lock().unwrap_or_else(|e| e.into_inner()).error =
                 Some(format!("connection closed: {reason}"));
         }
     }
-    Ok(())
+    Ok(SessionEnd {
+        value: (),
+        peer_gone,
+        reason: close_reason.unwrap_or_default(),
+    })
 }
 
 /// Everything the decode thread shares with the session.

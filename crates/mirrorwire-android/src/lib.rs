@@ -14,6 +14,7 @@ pub mod codec_list;
 /// FilmCraft's software decoder; all of its API use lives in `mirrorwire-film`.
 pub use mirrorwire_film as film;
 pub mod h264;
+pub mod reconnect;
 pub mod stats;
 pub mod yuv;
 

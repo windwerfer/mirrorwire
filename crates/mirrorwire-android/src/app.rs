@@ -414,7 +414,9 @@ impl ViewerApp {
         // Tell the presenter whether we show video (again after every reconnect).
         let want_pause = self.view_mode != ViewMode::Video;
         if status.control.is_none() {
-            // Between sessions: the next one starts at automatic, so send it again once up.
+            // Between sessions (connecting, or reconnecting after the presenter ended one): the
+            // next one starts without our choices, so send them again once it is up.
+            self.video_paused_sent = None;
             self.min_bitrate_sent = None;
         }
         if let Some(tx) = &status.control {
@@ -486,6 +488,19 @@ impl ViewerApp {
                 "Waiting for the first picture…",
                 egui::FontId::proportional(18.0),
                 egui::Color32::GRAY,
+            );
+        }
+        if let Some(text) = &status.reconnecting {
+            // The last frame stays as a backdrop, dimmed, with what is going on (same wording
+            // as the desktop viewer; the attempt line comes from the shared retry loop).
+            ui.painter()
+                .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(170));
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(20.0),
+                egui::Color32::WHITE,
             );
         }
         let menu_id = egui::Id::unique("mirrorwire_overlay_menu");
@@ -1002,7 +1017,7 @@ impl eframe::App for ViewerApp {
             }
         }
         match status {
-            Some(st) if st.connected => {
+            Some(st) if crate::reconnect::shows_video(st.connected, st.reconnecting.is_some()) => {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| self.video_ui(ui, &st));
