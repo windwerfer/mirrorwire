@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Fixed
+- Both viewers (desktop and Android): **Pen mode is sent again after a reconnect**. When the
+  presenter restarted and the viewer followed it, the window still showed Pen on but the new
+  presenter session did not know: its pointer-permission dialog only came with the first stroke
+  (which was dropped while the dialog was open). Now every choice the new session would not
+  know (Pen, "no video" modes, minimum bitrate) is sent as soon as the session is up, by one
+  shared helper (`mirrorwire_net::choices::ChoiceSync`); only what differs from a new
+  session's defaults is sent. The presenter's desktop asks for pointer permission again after
+  its restart (the dialog is expected). **Protocol unchanged (14)**; rebuild the desktop viewer
+  and the Android APK.
 - Android viewer: **follows a presenter that stops and starts again**, like the desktop viewer
   (owner report t350u, the Android half). The APK ended the session with "connection closed"
   and a frozen frame when the presenter went away, so the presenter's restart meant scanning
