@@ -17,6 +17,10 @@ pub enum SourceKind {
     Portal,
     /// Synthetic moving pattern with an embedded frame counter.
     Test,
+    /// Unit tests only: a start that waits for Stop like an unanswered portal dialog.
+    #[cfg(test)]
+    #[value(skip)]
+    BlockedPortal,
 }
 
 #[derive(Args)]

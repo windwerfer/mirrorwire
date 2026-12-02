@@ -191,6 +191,7 @@ fn open_source(
     config_dir: &Path,
     ctl: &Arc<Mutex<CaptureCtl>>,
     sink: &CursorSink,
+    controls: &Controls,
 ) -> Result<Box<dyn FrameSource>> {
     let (cursor, fps, mode, want_input) = {
         let c = ctl.lock_ok();
@@ -224,8 +225,18 @@ fn open_source(
             let status: Arc<dyn Fn(String) + Send + Sync> =
                 Arc::new(move |line| ctl_status.lock_ok().remote_note = Some(line));
             open_portal(
-                args, config_dir, mode, cursor, fps, sink, with_input, &status,
+                args, config_dir, mode, cursor, fps, sink, with_input, &status, controls,
             )?
+        }
+        #[cfg(test)]
+        SourceKind::BlockedPortal => {
+            // Stands in for a portal dialog nobody answers: waits until Stop, like
+            // `PortalSource::open` does, then reports the cancel the same way.
+            while !controls.stopped() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            BLOCKED_OPEN_CANCELLED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            bail!("the screen share start was cancelled");
         }
     };
     let mut c = ctl.lock_ok();
@@ -249,6 +260,11 @@ fn open_source(
     );
     Ok(source)
 }
+
+/// Test double of the portal: how many blocked starts ended because Stop cancelled them.
+#[cfg(test)]
+static BLOCKED_OPEN_CANCELLED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 /// After the first frame the compositor's rate is known: run the encoder at
 /// min(asked, negotiated) and keep a custom keyframe interval in seconds.
@@ -308,6 +324,7 @@ fn open_portal(
     sink: &CursorSink,
     with_input: bool,
     remote_status: &Arc<dyn Fn(String) + Send + Sync>,
+    controls: &Controls,
 ) -> Result<Box<dyn FrameSource>> {
     use mirrorwire_media::source::portal::{PortalOptions, PortalSource};
     Ok(Box::new(PortalSource::open(PortalOptions {
@@ -321,6 +338,8 @@ fn open_portal(
                 .join(mirrorwire_media::source::portal::input_token_file(mode)),
             status: remote_status.clone(),
         }),
+        // Stop cancels a start that still waits for the user's answer in the portal dialog.
+        cancel: controls.stop.clone(),
         // Only VAAPI can import DMA-BUFs. With `auto` the encoder may still
         // turn out to be x264; the pipeline then asks the source to switch
         // to shared memory.
@@ -345,6 +364,7 @@ fn open_portal(
     _sink: &CursorSink,
     _with_input: bool,
     _remote_status: &Arc<dyn Fn(String) + Send + Sync>,
+    _controls: &Controls,
 ) -> Result<Box<dyn FrameSource>> {
     bail!("portal capture is only available on Linux builds with the `portal` feature; use --source test")
 }
@@ -580,8 +600,16 @@ fn present_session(
     let cursor_sink: CursorSink = Arc::new(move |ev| {
         let _ = cursor_tx.try_send(ev);
     });
-    let mut source = open_source(&args, &config_dir, &ctl, &cursor_sink)?;
+    // Stop while the portal dialog is open ends the start here, as a stop, not a failure.
+    let mut source = match open_source(&args, &config_dir, &ctl, &cursor_sink, &controls) {
+        Ok(s) => s,
+        Err(_) if controls.stopped() => return Ok(()),
+        Err(e) => return Err(e),
+    };
     let Some(first) = wait_first_frame(source.as_mut(), &controls)? else {
+        if controls.stopped() {
+            return Ok(());
+        }
         bail!("capture source ended before the first frame");
     };
     let fps = apply_negotiated_fps(source.as_ref(), &ctl, &settings);
@@ -750,8 +778,9 @@ fn present_session(
                 encoder = *enc;
                 // Close the old portal session before opening the new one.
                 drop(source);
-                source = match open_source(&args, &config_dir, &ctl, &cursor_sink) {
+                source = match open_source(&args, &config_dir, &ctl, &cursor_sink, &controls) {
                     Ok(s) => s,
+                    Err(_) if controls.stopped() => break Ok(()),
                     Err(e) => break Err(e.context("reopening the capture with new settings")),
                 };
                 match wait_first_frame(source.as_mut(), &controls) {
@@ -1593,6 +1622,110 @@ mod tests {
             let next = go();
             wait_for_qr(&next);
             next.stop();
+        }
+        wait_until_all_sessions_closed();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Stop while the portal dialog is open (owner report, t348u leftover): the start ends as a
+    /// stop (not a failure), the capture is cancelled (not opened), the slot is released, and a
+    /// new start proceeds at once.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn stop_while_the_portal_dialog_is_open_cancels_the_start_and_the_next_start_works() {
+        use std::time::{Duration, Instant};
+        let dir =
+            std::env::temp_dir().join(format!("mirrorwire-cancel-dlg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let identity = Identity::generate().unwrap();
+        let port = free_udp_port();
+        let go = |args: PresentArgs| {
+            spawn(
+                runtime.handle().clone(),
+                args,
+                dir.clone(),
+                identity.clone(),
+                None,
+            )
+        };
+        let cancelled_before = BLOCKED_OPEN_CANCELLED.load(std::sync::atomic::Ordering::SeqCst);
+        let mut blocked = restart_args(port);
+        blocked.source = SourceKind::BlockedPortal;
+        let dialog = go(blocked);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        // The start owns the slot and waits in "open" (the dialog): the window is starting.
+        while dialog.poll().phase != PresentPhase::WaitingForCapture {
+            assert!(Instant::now() < deadline, "the start never began");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(dialog.poll().uri.is_none());
+        dialog.stop();
+        loop {
+            let s = dialog.poll();
+            assert_ne!(s.phase, PresentPhase::Failed, "cancel is not a failure");
+            if s.phase == PresentPhase::Stopped {
+                break;
+            }
+            assert!(Instant::now() < deadline, "Stop did not end the start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            BLOCKED_OPEN_CANCELLED.load(std::sync::atomic::Ordering::SeqCst),
+            cancelled_before + 1,
+            "open must return cancelled, not success"
+        );
+        assert!(dialog.poll().error.is_none());
+        // The slot is free: a following start reaches its QR without waiting for anything.
+        let again = go(restart_args(port));
+        wait_for_qr(&again);
+        assert!(again.poll().note.is_none());
+        again.stop();
+        wait_until_all_sessions_closed();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// No dialog involved: Stop during start-up and while streaming also ends as "stopped".
+    #[cfg(feature = "gui")]
+    #[test]
+    fn stop_without_a_dialog_ends_as_stopped_not_failed() {
+        use std::time::{Duration, Instant};
+        let dir =
+            std::env::temp_dir().join(format!("mirrorwire-cancel-nodlg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let identity = Identity::generate().unwrap();
+        let port = free_udp_port();
+        for early in [true, false] {
+            let p = spawn(
+                runtime.handle().clone(),
+                restart_args(port),
+                dir.clone(),
+                identity.clone(),
+                None,
+            );
+            if !early {
+                wait_for_qr(&p);
+            }
+            p.stop();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let s = p.poll();
+                assert_ne!(s.phase, PresentPhase::Failed, "{:?}", s.error);
+                if s.phase == PresentPhase::Stopped {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "Stop did not end the session");
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         wait_until_all_sessions_closed();
         std::fs::remove_dir_all(&dir).ok();

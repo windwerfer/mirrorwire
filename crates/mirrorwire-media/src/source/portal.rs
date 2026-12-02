@@ -54,6 +54,56 @@ pub struct PortalOptions {
     /// unavailable or denied, capture falls back to a plain ScreenCast session and the input
     /// sender stays `None` (the caller then starts the separate injector in `remote.rs`).
     pub input: Option<InputOptions>,
+    /// Raised by the caller (Stop) while the start is still waiting for the user's answer in
+    /// the portal dialog: the start then closes its portal session (which ends the dialog) and
+    /// `open` returns [`StartCancelled`]. Never falls back to a plain ScreenCast session.
+    pub cancel: Arc<AtomicBool>,
+}
+
+/// `PortalSource::open` ended because `PortalOptions::cancel` was raised, not because the
+/// portal refused. The portal session is already closed when this is returned.
+#[derive(Debug)]
+pub struct StartCancelled;
+
+impl std::fmt::Display for StartCancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the screen share start was cancelled")
+    }
+}
+
+impl std::error::Error for StartCancelled {}
+
+/// How often a waiting portal step looks at the cancel flag.
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(25);
+
+async fn until_cancelled(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Acquire) {
+        tokio::time::sleep(CANCEL_POLL).await;
+    }
+}
+
+/// Run a portal step that may wait for the user (a dialog). If `cancel` is raised first the
+/// step is dropped and `close` (the session's `Close`, which also ends the dialog, per the
+/// portal Session docs) runs, bounded by [`INPUT_TIMEOUT`]. A failed step closes the session
+/// too, so a refused or half-set-up session is never left open in the portal.
+async fn cancellable<T>(
+    cancel: &AtomicBool,
+    step: impl std::future::Future<Output = Result<T>>,
+    close: impl std::future::Future<Output = ()>,
+) -> Result<T> {
+    let result = tokio::select! {
+        biased;
+        _ = until_cancelled(cancel) => Err(anyhow::Error::new(StartCancelled)),
+        r = step => r,
+    };
+    if result.is_err() {
+        let _ = tokio::time::timeout(INPUT_TIMEOUT, close).await;
+    }
+    result
+}
+
+fn was_cancelled(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<StartCancelled>().is_some()
 }
 
 #[derive(Clone)]
@@ -452,7 +502,7 @@ async fn start_session(opts: &PortalOptions) -> Result<(Held, Negotiated)> {
     let plan = plan_cast(&proxy, opts).await;
     let mut input_fallback = None;
     if let Some(input) = &opts.input {
-        match start_combined(&proxy, &plan, input).await {
+        match start_combined(&proxy, &plan, input, &opts.cancel).await {
             Ok((remote, session, stream_info, fd)) => {
                 let stream = Some((stream_info.0, stream_info.1.unwrap_or((0, 0))));
                 let negotiated = Negotiated {
@@ -466,6 +516,8 @@ async fn start_session(opts: &PortalOptions) -> Result<(Held, Negotiated)> {
                 };
                 return Ok((Held::Combined(remote, session, stream), negotiated));
             }
+            // Stop was pressed: end here, do not open a second dialog.
+            Err(e) if was_cancelled(&e) => return Err(e),
             Err(e) => {
                 // Capture must never regress: retry on a plain ScreenCast session.
                 tracing::warn!("combined capture + input session unavailable: {e:#}");
@@ -477,32 +529,41 @@ async fn start_session(opts: &PortalOptions) -> Result<(Held, Negotiated)> {
         }
     }
     let session = proxy.create_session(Default::default()).await?;
-    let restore_token = read_token(&opts.restore_token_path).await;
-    proxy
-        .select_sources(&session, select_options(&plan, restore_token.as_deref()))
-        .await?
-        .response()?;
-
-    let streams = proxy
-        .start(&session, None, Default::default())
-        .await?
-        .response()
-        .context("screen share was cancelled or denied")?;
-
-    if let Some(token) = streams.restore_token() {
-        write_token(&opts.restore_token_path, token).await?;
-    }
-
-    let stream = streams
-        .streams()
-        .first()
-        .ok_or_else(|| anyhow!("portal returned no streams"))?;
+    let started = cancellable(
+        &opts.cancel,
+        async {
+            let restore_token = read_token(&opts.restore_token_path).await;
+            proxy
+                .select_sources(&session, select_options(&plan, restore_token.as_deref()))
+                .await?
+                .response()?;
+            let streams = proxy
+                .start(&session, None, Default::default())
+                .await?
+                .response()
+                .context("screen share was cancelled or denied")?;
+            if let Some(token) = streams.restore_token() {
+                write_token(&opts.restore_token_path, token).await?;
+            }
+            let stream = streams
+                .streams()
+                .first()
+                .ok_or_else(|| anyhow!("portal returned no streams"))?;
+            let fd = proxy
+                .open_pipe_wire_remote(&session, Default::default())
+                .await?;
+            Ok((stream.pipe_wire_node_id(), stream.size(), fd))
+        },
+        async {
+            let _ = session.close().await;
+        },
+    )
+    .await?;
+    let (node_id, size, fd) = started;
     let negotiated = Negotiated {
-        node_id: stream.pipe_wire_node_id(),
-        size: stream.size(),
-        fd: proxy
-            .open_pipe_wire_remote(&session, Default::default())
-            .await?,
+        node_id,
+        size,
+        fd,
         cursor: plan.cursor_capture,
         cursor_note: plan.notes,
         combined: false,
@@ -524,6 +585,7 @@ async fn start_combined(
     cast: &Screencast,
     plan: &CastPlan,
     input: &InputOptions,
+    cancel: &AtomicBool,
 ) -> Result<CombinedSession> {
     let remote = RemoteDesktop::new()
         .await
@@ -533,14 +595,16 @@ async fn start_combined(
         bail!("the RemoteDesktop portal offers no keyboard and pointer ({available:?})");
     }
     let session = remote.create_session(Default::default()).await?;
-    match negotiate_combined(&remote, &session, cast, plan, input).await {
-        Ok((info, fd)) => Ok((remote, session, info, fd)),
-        Err(e) => {
-            // A refused or half-set-up session is closed, not left open in the portal.
-            let _ = tokio::time::timeout(INPUT_TIMEOUT, session.close()).await;
-            Err(e)
-        }
-    }
+    // A refused, cancelled or half-set-up session is closed, not left open in the portal.
+    let (info, fd) = cancellable(
+        cancel,
+        negotiate_combined(&remote, &session, cast, plan, input),
+        async {
+            let _ = session.close().await;
+        },
+    )
+    .await?;
+    Ok((remote, session, info, fd))
 }
 
 type StreamInfo = (u32, Option<(i32, i32)>);
@@ -1369,5 +1433,73 @@ mod tests {
         assert_eq!(negotiated_fps(0, 1, 30, 1), Some(30));
         assert_eq!(negotiated_fps(0, 1, 0, 1), None);
         assert_eq!(negotiated_fps(5, 0, 0, 0), None);
+    }
+
+    /// A portal step that waits for the dialog (`pending`): Stop raises the flag, the step is
+    /// dropped, the session is closed, and the result is "cancelled", not success or a refusal.
+    #[test]
+    fn stop_cancels_a_step_waiting_for_the_dialog_and_closes_the_session() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let (entered, closed) = (AtomicBool::new(false), AtomicBool::new(false));
+        let (result, ()) = rt.block_on(async {
+            tokio::join!(
+                cancellable(
+                    &cancel,
+                    async {
+                        entered.store(true, Ordering::SeqCst);
+                        std::future::pending::<Result<u32>>().await
+                    },
+                    async { closed.store(true, Ordering::SeqCst) },
+                ),
+                async {
+                    // Press Stop only once the step is really waiting.
+                    while !entered.load(Ordering::SeqCst) {
+                        tokio::task::yield_now().await;
+                    }
+                    cancel.store(true, Ordering::Release);
+                }
+            )
+        });
+        let err = result.unwrap_err();
+        assert!(was_cancelled(&err), "{err:#}");
+        assert!(closed.load(Ordering::SeqCst), "the session must be closed");
+    }
+
+    #[test]
+    fn a_refused_step_closes_the_session_but_is_not_a_cancel() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (cancel, closed) = (AtomicBool::new(false), AtomicBool::new(false));
+        let err = rt
+            .block_on(cancellable(
+                &cancel,
+                async { Err::<(), _>(anyhow!("denied")) },
+                async { closed.store(true, Ordering::SeqCst) },
+            ))
+            .unwrap_err();
+        assert!(!was_cancelled(&err));
+        assert!(closed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_granted_step_keeps_its_session_open() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (cancel, closed) = (AtomicBool::new(false), AtomicBool::new(false));
+        let v = rt
+            .block_on(cancellable(&cancel, async { Ok(7) }, async {
+                closed.store(true, Ordering::SeqCst)
+            }))
+            .unwrap();
+        assert_eq!(v, 7);
+        assert!(!closed.load(Ordering::SeqCst));
     }
 }
