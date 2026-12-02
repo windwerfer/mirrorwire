@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+- Both viewers (desktop and Android): in **Pen** mode the viewer draws its **own pen dot**
+  (white disc with a dark ring) at the stylus/finger/mouse position at once, at the
+  repaint rate, without waiting for the presenter. The presenter's own cursor and ink still
+  come back through capture, encode, network and decode (a full round trip) and arrive later;
+  in pen mode that remote cursor is drawn dimmed so it does not fight the dot. Works in
+  "Wacom pen (no video)" too. Outside pen mode nothing changes. The position uses the same
+  mapping as the pen messages (`mirrorwire_proto::control::local_pen_mark`). **Protocol
+  unchanged (14)**; rebuild the desktop viewer and the Android APK.
+
 ### Changed
 - Start screen: the **Viewer** button (the one right under "Presenter") is now as big as the
   Presenter button (320 x 72, large bold label); before it was a small 160 x 28 button. The

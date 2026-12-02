@@ -104,7 +104,7 @@ no-video modes and a **Minimum bitrate** slider
 only the stylus draws; a finger or a resting palm is ignored (the corner icons and the open menu
 still take a finger). PowerPoint mode, Show statistics, Pen only and Minimum bitrate are saved in
 `settings.json` for the next start; Pen and the no-video modes start off every time. Outside pen mode, a tap on the video also hides or shows
-the stats and the row. Warnings about a stalled or stale picture stay visible either way. The stats say
+the stats and the row. In pen mode the viewer draws its own pen dot at the stylus at once (the presenter's cursor, dimmed, follows later). Warnings about a stalled or stale picture stay visible either way. The stats say
 which decoder the phone uses (`hardware decoder …`, or `SOFTWARE decoder FilmCraft (pure Rust)`
 when no hardware decoder works, with the reason a hardware one was skipped, and `GPU output` or `CPU copy` for how pictures reach the screen),
 the decode time, and `in / decoded / shown fps`; if the picture
