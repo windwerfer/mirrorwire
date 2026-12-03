@@ -39,7 +39,25 @@ const CQP_ICQ_NOTE: &str = "CQP/ICQ keep a fixed quality: the adaptive bitrate d
 the encoder's rate in these modes (it still adjusts FEC and pacing), so a slow link can \
 overflow. Use Auto, CBR or VBR to follow the link.";
 
-const PRESENT_AVAILABLE: bool = cfg!(all(target_os = "linux", feature = "portal"));
+/// Why the Presenter button is off on this machine, `None` when it works. Decided once at run
+/// time: on macOS the same binary also runs on systems older than 12.3 (ScreenCaptureKit),
+/// where it is a viewer only (decision D27).
+fn present_unavailable() -> Option<&'static str> {
+    static REASON: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    REASON
+        .get_or_init(|| {
+            #[cfg(target_os = "macos")]
+            {
+                mirrorwire_macos::present_gate().message()
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                (!cfg!(all(target_os = "linux", feature = "portal")))
+                    .then(|| "Screen capture is not available on this platform yet.".to_string())
+            }
+        })
+        .as_deref()
+}
 /// This build has FFmpeg (VAAPI / x264 / VideoToolbox encoders).
 const HAS_FFMPEG: bool = cfg!(feature = "ffmpeg");
 /// This build has the pure-Rust FilmCraft encoder.
@@ -568,8 +586,9 @@ impl MirrorApp {
         ui.vertical_centered(|ui| {
             ui.heading("MirrorWire");
             ui.add_space(24.0);
+            let unavailable = present_unavailable();
             let present = ui.add_enabled(
-                PRESENT_AVAILABLE,
+                unavailable.is_none(),
                 egui::Button::new(egui::RichText::new("Presenter").size(24.0).strong())
                     .min_size(HOME_MAIN_BUTTON),
             );
@@ -578,8 +597,8 @@ impl MirrorApp {
             }
             self.pen_rights_button(ui, present.rect);
             ui.weak("Share this screen.");
-            if !PRESENT_AVAILABLE {
-                ui.weak("Screen capture is not available on this platform yet.");
+            if let Some(why) = unavailable {
+                ui.weak(why);
             }
             self.pen_rights_box(ui);
             ui.add_space(16.0);

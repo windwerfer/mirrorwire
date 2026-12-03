@@ -42,6 +42,17 @@ if otool -L "$APP/Contents/MacOS/mirrorwire" | grep -vE ':$' | grep -vE '^\s*(/u
   echo "error: binary links libraries outside the OS" >&2
   exit 1
 fi
+# ScreenCaptureKit must be a weak load command and each slice must keep its minimum macOS, or the
+# DMG stops launching on 10.13 / 11 (decision D27, plan 9.2). Fails the bundle if not.
+case "$ARCH" in
+  universal) CHECKS="x86_64:$MIN arm64:11.0" ;;
+  x86_64)    CHECKS="x86_64:$MIN" ;;
+  arm64)     CHECKS="arm64:$MIN" ;;
+  *)         CHECKS="" ;;
+esac
+for check in $CHECKS; do
+  "$ROOT/scripts/macos-link-check.sh" "$APP/Contents/MacOS/mirrorwire" "${check%%:*}" "${check##*:}"
+done
 echo "== minimum macOS"
 otool -l "$APP/Contents/MacOS/mirrorwire" | grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX' | grep -E 'minos|version' | head -2
 

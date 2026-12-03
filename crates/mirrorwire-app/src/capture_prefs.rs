@@ -309,6 +309,11 @@ pub fn resolve(
         "MIRRORWIRE_MODE",
         CaptureMode::Mirror,
     );
+    // macOS mirrors only (no public virtual-display API, D27): whatever was saved or asked.
+    #[cfg(target_os = "macos")]
+    {
+        prefs.mode = mirrorwire_macos::mode::effective_mode(prefs.mode, true);
+    }
     prefs.fec = resolve_fec_with(cli_fec, env_fec.as_deref(), saved.fec.as_deref());
     let env_adaptive = std::env::var("MIRRORWIRE_ADAPTIVE_BITRATE").ok();
     prefs.adaptive = resolve_adaptive_with(

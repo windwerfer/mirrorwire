@@ -49,3 +49,9 @@ miracast-rtp = { path = "../miracast-rtp", optional = true }
 # Opt-in pen pressure (D26): the virtual uinput pen. Apache-2.0 OR MIT; its safe
 # `uinput::VirtualDevice` keeps the ioctls out of our code (D15).
 evdev = { version = "0.13", default-features = false }
+
+# macOS only (D27): ScreenCaptureKit capture for the presenter. Pulls the objc2 bindings, which
+# exist only in macOS builds; the crate also forces media's pure-Rust FilmCraft encoder, the last
+# fallback when VideoToolbox cannot open.
+[target.'cfg(target_os = "macos")'.dependencies]
+mirrorwire-macos = { path = "../mirrorwire-macos" }

@@ -92,7 +92,7 @@ jobs:
           PKG_CONFIG_LIBDIR: ${{ github.workspace }}/.ffmpeg/lib/pkgconfig
         run: |
           cargo build --release --locked --target ${{ matrix.target }} \
-            -p mirrorwire-app --no-default-features --features gui,static-ffmpeg
+            -p mirrorwire-app --no-default-features --features gui,static-ffmpeg,filmcraft
       - name: Smoke test
         run: target/${{ matrix.target }}/release/mirrorwire --version
       # Each slice keeps its own minimum macOS (arm64 11.0, x86_64 10.13); the

@@ -220,6 +220,9 @@ fn open_source(
                 Box::new(pattern)
             }
         }
+        #[cfg(target_os = "macos")]
+        SourceKind::Portal => open_screen(fps, cursor, controls)?,
+        #[cfg(not(target_os = "macos"))]
         SourceKind::Portal => {
             let ctl_status = ctl.clone();
             let status: Arc<dyn Fn(String) + Send + Sync> =
@@ -313,6 +316,24 @@ fn input_remembered(_config_dir: &Path, _mode: mirrorwire_media::source::Capture
     false
 }
 
+/// ScreenCaptureKit display capture (macOS 12.3+). Screen Recording permission problems come
+/// back as readable errors that the window shows (AGENTS.md 1.8).
+#[cfg(target_os = "macos")]
+fn open_screen(
+    fps: u32,
+    cursor: CursorCapture,
+    controls: &Controls,
+) -> Result<Box<dyn FrameSource>> {
+    Ok(Box::new(mirrorwire_macos::ScreenSource::open(
+        mirrorwire_macos::ScreenOptions {
+            fps,
+            cursor,
+            max_size: None,
+            cancel: controls.stop.clone(),
+        },
+    )?))
+}
+
 #[cfg(all(target_os = "linux", feature = "portal"))]
 #[allow(clippy::too_many_arguments)]
 fn open_portal(
@@ -353,7 +374,7 @@ fn open_portal(
     })?))
 }
 
-#[cfg(not(all(target_os = "linux", feature = "portal")))]
+#[cfg(not(any(all(target_os = "linux", feature = "portal"), target_os = "macos")))]
 #[allow(clippy::too_many_arguments)]
 fn open_portal(
     _args: &PresentArgs,

@@ -13,6 +13,7 @@
   <key>LSMinimumSystemVersion</key><string>@MIN_MACOS@</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>MirrorWire finds and connects to screens shared on your local network.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>MirrorWire shares this Mac's screen with the viewer you pair it with.</string>
   <key>NSBonjourServices</key><array><string>_mirrorwire._udp</string></array>
 </dict>
 </plist>

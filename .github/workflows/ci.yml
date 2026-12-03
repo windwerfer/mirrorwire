@@ -77,6 +77,14 @@ jobs:
         run: |
           target/${{ matrix.target }}/release/examples/linkprobe
           target/${{ matrix.target }}/release/examples/linkprobe --touch-sck
+      # The real app (no FFmpeg here, FilmCraft only; the Build workflow does the FFmpeg one):
+      # compiles the macOS-only code of the app crate and checks the shipped binary's load commands.
+      - name: Build the app and assert its load commands
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }} -p mirrorwire-app --no-default-features --features gui,filmcraft
+          scripts/macos-link-check.sh target/${{ matrix.target }}/release/mirrorwire \
+            ${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }} ${{ matrix.min_macos }}
+          target/${{ matrix.target }}/release/mirrorwire --version
 
   # Windows viewer build check (roadmap 7, D16). FFmpeg: shared GPL build for CI tests only (needs libx264); release builds will use LGPL.
   windows:

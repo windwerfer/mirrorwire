@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum SourceKind {
-    /// Screen capture through xdg-desktop-portal + PipeWire.
+    /// Screen capture: xdg-desktop-portal + PipeWire on Linux, ScreenCaptureKit on macOS.
     Portal,
     /// Synthetic moving pattern with an embedded frame counter.
     Test,

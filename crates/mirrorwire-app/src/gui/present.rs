@@ -326,6 +326,14 @@ pub(super) fn quality_controls(ui: &mut egui::Ui, app: &mut MirrorApp, live: &En
     ui.horizontal(|ui| {
         let before = app.capture;
         ui.label("Mode");
+        // macOS mirrors only (D27): Extend is disabled and says why.
+        #[cfg(target_os = "macos")]
+        {
+            ui.add_enabled(false, egui::Button::new("mirror"))
+                .on_disabled_hover_text(mirrorwire_macos::mode::EXTEND_UNAVAILABLE);
+            ui.weak(mirrorwire_macos::mode::EXTEND_UNAVAILABLE);
+        }
+        #[cfg(not(target_os = "macos"))]
         egui::ComboBox::from_id_salt("capture-mode")
             .selected_text(app.capture.mode.as_str())
             .show_ui(ui, |ui| {
