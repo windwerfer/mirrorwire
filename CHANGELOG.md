@@ -12,6 +12,13 @@
   ScreenCaptureKit is linked **weakly**, so the same universal DMG still starts as a viewer on
   macOS 10.13 / 11; CI asserts it (`scripts/macos-link-check.sh`, also in `bundle.sh`).
   **Protocol unchanged (14).** Linux and Android are unaffected.
+- **macOS presenter input (M2; built, not yet tested on a Mac).** A viewer's Pen mode and the
+  four remote keys now work on a macOS presenter: pointer move, left click and drag, Right /
+  Left / Space / Escape, posted with `CGEvent` onto the captured display (Retina and
+  multi-display aware). macOS asks for the **Accessibility** permission the first time the pen
+  or a key is used, not at startup; until it is granted input is dropped and the presenter
+  window explains where to switch it on. Scroll, right click and arbitrary keys follow with
+  protocol 15 (M3). **Protocol unchanged (14).**
 - macOS encoder `auto` is now VideoToolbox (hardware, then Apple's software encoder), then the
   FilmCraft encoder; it no longer lists libx264, which the static LGPL FFmpeg of the macOS
   release cannot contain. The macOS DMG build now includes FilmCraft (+0.8 MB).

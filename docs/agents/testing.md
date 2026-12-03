@@ -705,7 +705,11 @@ screen**, not logs. So:
   universal binary of every DMG. What this cannot show: that the app really starts on 10.13 / 11
   (the runners are macOS 15; only Thomas's 2011 iMac proves that) and any capture (no Screen
   Recording permission can be granted on a hosted runner). The macOS-only unit tests of the new
-  crate's neutral logic also run in this job. From Linux: `cargo check` / `clippy --target
+  crate's neutral logic also run in this job. M2 input: `coords` (1x, 2x Retina, negative-origin
+  displays, edge values 0/65535 stay inside the display), `input_map` (move vs drag, stray
+  release, the four keycodes) and `trust` (ask once, drop while untrusted, cached checks, grant
+  and revocation) are pure and tested on Linux; posting real events needs a Mac with the
+  Accessibility permission (HANDOFF has the iMac steps). From Linux: `cargo check` / `clippy --target
   x86_64-apple-darwin` and `aarch64-apple-darwin` work for `mirrorwire-macos` (the objc2 crates
   have no C build step); the app crate does not (the `ring` build script needs a macOS C
   toolchain), so the app's macOS code is only compiled by the macOS jobs.

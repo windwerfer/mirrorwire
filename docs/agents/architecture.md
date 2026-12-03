@@ -10,7 +10,7 @@ A Cargo workspace with six crates. Lower layers never depend on higher ones.
 | L0 | `mirrorwire-film` | The only crate that calls FilmCraft's decoders (`craft-video`, pinned here): `FilmDecoder` → tight I420 `Planes`, one worker thread, panics caught. Upgrades and measurements: [filmcraft.md](filmcraft.md). | `anyhow`, `craft-video` only |
 | L1 | `mirrorwire-media` | Frame sources (test pattern, portal + PipeWire), H.264 encoder (`Encoder` enum: FFmpeg VAAPI / VideoToolbox / x264 behind cargo feature `ffmpeg`, or pure-Rust FilmCraft behind `filmcraft`), H.264 decoders behind the `VideoDecoder` trait (FFmpeg hardware/software in `decode.rs`, FilmCraft's pure-Rust decoder from `mirrorwire-film` in `film_decode.rs`, the default software decoder except on macOS), YUV→RGBA conversion, the capture→encode loop and the `VideoSink` trait. | `mirrorwire-proto`, `mirrorwire-film` |
 | L1 | `mirrorwire-net` | Identity (self-signed cert), pinned TLS verifiers, QUIC presenter/viewer sessions, pairing (`paired_viewers.json`, pairing code, `mirrorwire://` URI, QR), mDNS announce/browse, persisted presenter and viewer settings (`settings.json`), Linux firewall detection and a best-effort firewalld D-Bus open-port request. | `mirrorwire-proto` |
-| L2 | `mirrorwire-macos` | macOS presenter (D27): ScreenCaptureKit display capture as a `FrameSource` (`ScreenSource`), the runtime gate (macOS 12.3), Screen Recording state and messages, picture size choice, Mirror-only rule. Platform-neutral logic (`gate`, `access`, `size`, `mode`, `wait`) is safe and unit-tested on Linux; `sys.rs` is the **only** module with `unsafe` (D15); `screen.rs` is the safe `ScreenSource`; non-macOS builds get a stub with the same API. Depended on by `mirrorwire-app` on macOS only (its media dependency forces the `filmcraft` feature, the last encoder fallback). | `mirrorwire-proto`, `mirrorwire-media` |
+| L2 | `mirrorwire-macos` | macOS presenter (D27): ScreenCaptureKit display capture as a `FrameSource` (`ScreenSource`), the runtime gate (macOS 12.3), Screen Recording state and messages, picture size choice, Mirror-only rule, and (M2) pen/key input. Platform-neutral logic (`gate`, `access`, `size`, `mode`, `wait`, `coords`, `input_map`, `trust`) is safe and unit-tested on Linux; `sys.rs` is the **only** module with `unsafe` (D15); `screen.rs` is the safe `ScreenSource`; non-macOS builds get a stub with the same API. Depended on by `mirrorwire-app` on macOS only (its media dependency forces the `filmcraft` feature, the last encoder fallback). | `mirrorwire-proto`, `mirrorwire-media` |
 | L2 | `mirrorwire-app` | The `mirrorwire` binary: CLI (`present`, `view`, `view --headless`, `discover`), presenter and viewer glue, the egui GUI (start screen, presenter status, viewer list, video, stats overlay), and on Linux the opt-in pen pressure (`pen/`: system check and fix text, the virtual uinput pen via the `evdev` crate, the router between it and the portal, on its own `remote-input` thread so no input call runs on the network runtime; D26). | all of the above |
 | L2 | `mirrorwire-android` | The Android viewer: `libmirrorwire_android.so` loaded by the APK. egui (glow) via `android-activity` NativeActivity, MediaCodec decode (`ndk` crate, `AImageReader` → CPU BT.601 limited range → texture), the viewer receive loop. No FFmpeg. On non-Android targets only its pure helpers (`h264`, `yuv`) compile, so host `cargo test` covers them. | `mirrorwire-proto`, `mirrorwire-net`, `mirrorwire-film` |
 
@@ -167,6 +167,22 @@ fed by the existing BGRA to NV12 conversion. Mirror only: Extend is disabled wit
 11: ScreenCaptureKit is linked **weakly** (`-weak_framework`, `crates/mirrorwire-app/build.rs`),
 checked in CI by `scripts/macos-link-check.sh`; the Presenter button is decided at run time
 (`present_gate`). Plan and later milestones: [macos-presenter-plan.md](macos-presenter-plan.md).
+
+**macOS presenter input (M2, protocol 14 only).** `ScreenSource::remote_input` returns the
+sender of the `mirrorwire-input` thread (`input.rs`), which the presenter's `RemoteRoute` feeds
+with `try_send` (a full channel drops input, so input cannot stall video or the network). The
+thread maps `RemoteInput` to `CGEvent`s posted at `kCGHIDEventTap`: `Move` is `mouseMoved`
+(`leftMouseDragged` while a stroke is down, `input_map::PointerState`), `Down`/`Up` are
+`leftMouseDown/Up`, a key is a tap of `kVK_RightArrow/LeftArrow/Space/Escape`. Protocol
+coordinates map onto the captured display's `CGDisplayBounds` (global points, re-read on every
+event, so a Retina scale, a negative-origin display or an unplugged display is handled;
+`coords::map_to_display`, 0 is the first point and 65535 the last point of that display).
+**Accessibility** (`trust::InputGate`): asked on the first Pen switch-on or key, never at
+startup; the system prompt is shown once per run; while the permission is missing input is
+dropped (not queued, a held button forgotten) and `CaptureStatus::input_problem` shows the
+instruction in orange in the presenter window; a grant is noticed within 0.5 s, a revocation
+within 1 s. The capture is never reopened for input on macOS (that is a Linux portal-session
+matter). Pressure, scroll, right/middle button and arbitrary keys are M3 / M5.
 
 `packaging/build-ffmpeg.sh` builds a minimal static FFmpeg used by every release build (with
 x264 on Linux only). `packaging/macos/` makes the `.app` and a UDZO DMG (ad-hoc signed),

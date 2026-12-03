@@ -301,7 +301,15 @@ app starts as a viewer and the Presenter button says so.
 - **Mirror only:** Extend is disabled (there is no public API for a virtual display).
 - **Picture size:** ScreenCaptureKit scales the display to at most 2560x1440 (same aspect), so
   a 5K iMac does not copy 59 MB per frame. No cursor in the picture unless Cursor is set to
-  embedded (a separate cursor and input come in later milestones). No window capture yet.
+  embedded (a separate cursor comes in a later milestone). No window capture yet.
+- **Pen and remote keys (Accessibility permission):** when a viewer switches **Pen** on (or taps
+  a remote key), MirrorWire asks for the **Accessibility** permission, never at startup. Switch
+  MirrorWire on in System Settings > Privacy & Security > Accessibility; if input still does not
+  arrive, quit and reopen MirrorWire. Until then pen and key input is dropped (video is
+  unaffected) and the presenter window says so. An ad-hoc signed update can reset the grant.
+  Supported now: pointer move, left click and drag, and the four remote keys (Right, Left,
+  Space, Escape) on the captured display; scroll, right click and arbitrary keys come with
+  protocol 15 (M3). Pressure is not sent on macOS.
 - Not built here: nothing in this section has run on a Mac yet; see HANDOFF.md for the test
   steps and `docs/agents/macos-presenter-plan.md` for the plan.
 
