@@ -544,8 +544,13 @@ Found while writing these docs (2026-11-12, commit `f7677c7`). Fix them in their
   presenter run. Consider a per-address attempt limit or a lockout after N wrong codes.
 - **ALPN vs protocol:** `ALPN` is `mirrorwire/1` and `PROTOCOL_VERSION` is 1; nothing ties them
   together in code. Bump both together (protocol.md §4).
-- **macOS presenter:** the **Present** button is disabled on macOS (no capture source there
-  yet); VideoToolbox encode is built but untested.
+- **macOS presenter (D27):** M1 is **built** (2026-12-03: ScreenCaptureKit display capture,
+  VideoToolbox encode, Mirror only, runtime gate at macOS 12.3, weak link so the DMG still starts
+  on 10.13 / 11), **not tested on a Mac**; hardware steps for the iMac 2017 are in HANDOFF and
+  plan section 10.3. Next: M2 input, M3 protocol 15, M4 window capture, M5 cursor/pressure, M6
+  packaging/signing, M7 optional direct VideoToolbox ([macos-presenter-plan.md](macos-presenter-plan.md)
+  section 11). The macOS Presenter shows the picture only: no cursor yet, no input, no window
+  capture.
 - **Desktop viewer decode queue is 2 deep** (`viewer.rs` `DECODE_QUEUE`). On Android the same
   depth made every slow keyframe overflow the queue, flush it, and request another keyframe:
   ~1 picture/s on the emulator, a frozen picture on the owner's phone. Android now uses 6 and

@@ -10,6 +10,7 @@ A Cargo workspace with six crates. Lower layers never depend on higher ones.
 | L0 | `mirrorwire-film` | The only crate that calls FilmCraft's decoders (`craft-video`, pinned here): `FilmDecoder` → tight I420 `Planes`, one worker thread, panics caught. Upgrades and measurements: [filmcraft.md](filmcraft.md). | `anyhow`, `craft-video` only |
 | L1 | `mirrorwire-media` | Frame sources (test pattern, portal + PipeWire), H.264 encoder (`Encoder` enum: FFmpeg VAAPI / VideoToolbox / x264 behind cargo feature `ffmpeg`, or pure-Rust FilmCraft behind `filmcraft`), H.264 decoders behind the `VideoDecoder` trait (FFmpeg hardware/software in `decode.rs`, FilmCraft's pure-Rust decoder from `mirrorwire-film` in `film_decode.rs`, the default software decoder except on macOS), YUV→RGBA conversion, the capture→encode loop and the `VideoSink` trait. | `mirrorwire-proto`, `mirrorwire-film` |
 | L1 | `mirrorwire-net` | Identity (self-signed cert), pinned TLS verifiers, QUIC presenter/viewer sessions, pairing (`paired_viewers.json`, pairing code, `mirrorwire://` URI, QR), mDNS announce/browse, persisted presenter and viewer settings (`settings.json`), Linux firewall detection and a best-effort firewalld D-Bus open-port request. | `mirrorwire-proto` |
+| L2 | `mirrorwire-macos` | macOS presenter (D27): ScreenCaptureKit display capture as a `FrameSource` (`ScreenSource`), the runtime gate (macOS 12.3), Screen Recording state and messages, picture size choice, Mirror-only rule. Platform-neutral logic (`gate`, `access`, `size`, `mode`, `wait`) is safe and unit-tested on Linux; `sys.rs` is the **only** module with `unsafe` (D15); `screen.rs` is the safe `ScreenSource`; non-macOS builds get a stub with the same API. Depended on by `mirrorwire-app` on macOS only (its media dependency forces the `filmcraft` feature, the last encoder fallback). | `mirrorwire-proto`, `mirrorwire-media` |
 | L2 | `mirrorwire-app` | The `mirrorwire` binary: CLI (`present`, `view`, `view --headless`, `discover`), presenter and viewer glue, the egui GUI (start screen, presenter status, viewer list, video, stats overlay), and on Linux the opt-in pen pressure (`pen/`: system check and fix text, the virtual uinput pen via the `evdev` crate, the router between it and the portal, on its own `remote-input` thread so no input call runs on the network runtime; D26). | all of the above |
 | L2 | `mirrorwire-android` | The Android viewer: `libmirrorwire_android.so` loaded by the APK. egui (glow) via `android-activity` NativeActivity, MediaCodec decode (`ndk` crate, `AImageReader` → CPU BT.601 limited range → texture), the viewer receive loop. No FFmpeg. On non-Android targets only its pure helpers (`h264`, `yuv`) compile, so host `cargo test` covers them. | `mirrorwire-proto`, `mirrorwire-net`, `mirrorwire-film` |
 
@@ -89,7 +90,9 @@ source renegotiates shared memory with the compositor. `--no-dmabuf` or
 `--enable-libdrm` for the zero-copy path.
 
 Encoder selection (`--encoder auto|vaapi|x264|videotoolbox|filmcraft`): `auto` tries VAAPI on
-Linux, VideoToolbox on macOS, then x264. The chosen encoder is reported in `StreamInfo` and shown
+Linux, then x264. On macOS `auto` is VideoToolbox (hardware, then Apple's software encoder via
+`allow_sw=1`), then FilmCraft when built in, **never x264**: the static LGPL FFmpeg of the macOS
+release cannot contain libx264 (`encode::backend_order`, unit-tested). The chosen encoder is reported in `StreamInfo` and shown
 in both GUIs. The presenter GUI's Quality panel has an Encoder selector; Apply re-opens the
 encoder live, and if the new one can't open, the old one keeps running (logged).
 
@@ -151,6 +154,19 @@ at most one dialog). The logic is `mirrorwire-net/src/firewall.rs` against a
 `Firewalld` trait; the D-Bus code is `firewall/system.rs`. The app never runs as root.
 
 ## 5. Packaging
+
+**macOS presenter (D27, M1).** `ScreenSource` (crate `mirrorwire-macos`) captures the main display
+with `SCStream` + `SCContentFilter(display:excludingWindows:)`, asks ScreenCaptureKit to scale to
+the encode size (default cap 2560x1440, same aspect rule as `EncoderConfig::resolved_size`), BGRA,
+sRGB (retried without if refused), cursor not drawn (`showsCursor=false`; cursor "embedded" turns
+it on, a separate cursor is M5). All ScreenCaptureKit objects live on one capture thread; the
+SCK callback validates the buffer, copies the pixels out (bounded, checked) and `try_send`s on a
+2-deep channel, newest frame wins. The encoder is the existing FFmpeg `h264_videotoolbox` path
+fed by the existing BGRA to NV12 conversion. Mirror only: Extend is disabled with a message
+(no public virtual-display API). The same universal binary runs as a viewer on macOS 10.13 /
+11: ScreenCaptureKit is linked **weakly** (`-weak_framework`, `crates/mirrorwire-app/build.rs`),
+checked in CI by `scripts/macos-link-check.sh`; the Presenter button is decided at run time
+(`present_gate`). Plan and later milestones: [macos-presenter-plan.md](macos-presenter-plan.md).
 
 `packaging/build-ffmpeg.sh` builds a minimal static FFmpeg used by every release build (with
 x264 on Linux only). `packaging/macos/` makes the `.app` and a UDZO DMG (ad-hoc signed),

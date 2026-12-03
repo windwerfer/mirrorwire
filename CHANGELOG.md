@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Added
+- **macOS presenter, first step (M1, decision D27; built, not yet tested on a Mac).** The macOS
+  app can present on **macOS 12.3 or newer**: ScreenCaptureKit display capture (new crate
+  `mirrorwire-macos`), VideoToolbox encode, Mirror only (Extend is disabled with a message), a
+  Screen Recording permission flow with readable messages in the window, and the Presenter
+  button decided at run time (macOS below 12.3 stays a viewer, with a message). No cursor in the
+  picture unless Cursor is "embedded", no input, no window capture yet (later milestones).
+  ScreenCaptureKit is linked **weakly**, so the same universal DMG still starts as a viewer on
+  macOS 10.13 / 11; CI asserts it (`scripts/macos-link-check.sh`, also in `bundle.sh`).
+  **Protocol unchanged (14).** Linux and Android are unaffected.
+- macOS encoder `auto` is now VideoToolbox (hardware, then Apple's software encoder), then the
+  FilmCraft encoder; it no longer lists libx264, which the static LGPL FFmpeg of the macOS
+  release cannot contain. The macOS DMG build now includes FilmCraft (+0.8 MB).
 - Both viewers (desktop and Android): in **Pen** mode the viewer draws its **own pen dot**
   (white disc with a dark ring) at the stylus/finger/mouse position at once, at the
   repaint rate, without waiting for the presenter. The presenter's own cursor and ink still

@@ -93,8 +93,8 @@ stops while frames still arrive, a red line names the stuck step. The home-scree
 `adb logcat -s mirrorwire`.
 
 Launching the app without arguments opens a start screen with **Present this screen**
-and **View**. Present starts capture and the pairing window (Linux only; the button is
-disabled on macOS until capture exists there). The presenter window shows the pairing
+and **View**. Present starts capture and the pairing window (Linux, and macOS 12.3 or newer; below that
+the button is disabled with a message and the Mac is a viewer only). The presenter window shows the pairing
 code and QR, the viewer status, a short firewall note, a live quality panel (bitrate,
 CBR/VBR/CQP/ICQ, keyint) and a collapsed **Details** section (encoder, capture path,
 FEC, frame rate, connection attempts); the window scrolls on small screens. The default port is
@@ -285,6 +285,25 @@ above, and `flatpak override --user --reset io.github.windwerfer.MirrorWire` (or
 a mouse sends none, which the virtual pen treats as full pressure. With several screens, map
 "MirrorWire virtual pen" to the shared screen in the desktop's tablet settings. Untested on
 hardware so far.
+
+## Presenter on macOS (12.3 or newer, mirror only)
+
+The macOS app can also present: it captures the main display with ScreenCaptureKit and encodes
+with VideoToolbox (hardware, then Apple's software encoder, then the pure-Rust FilmCraft
+encoder). Needs **macOS 12.3 or newer**; on older systems (10.13 / 11 / 12.0 to 12.2) the same
+app starts as a viewer and the Presenter button says so.
+
+- **Screen Recording permission:** the first Presenter press shows the system alert. Switch
+  MirrorWire on in System Settings > Privacy & Security > Screen Recording, then **quit and
+  reopen** MirrorWire (macOS applies the grant only to a process that starts afterwards). The
+  window shows this text until it works. Because the app is ad-hoc signed (D9), an update can
+  ask again.
+- **Mirror only:** Extend is disabled (there is no public API for a virtual display).
+- **Picture size:** ScreenCaptureKit scales the display to at most 2560x1440 (same aspect), so
+  a 5K iMac does not copy 59 MB per frame. No cursor in the picture unless Cursor is set to
+  embedded (a separate cursor and input come in later milestones). No window capture yet.
+- Not built here: nothing in this section has run on a Mac yet; see HANDOFF.md for the test
+  steps and `docs/agents/macos-presenter-plan.md` for the plan.
 
 ## Build and run: viewer on macOS
 

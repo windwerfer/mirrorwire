@@ -696,6 +696,19 @@ screen**, not logs. So:
   macOS universal DMG (arm64 slice built on `macos-15`, x86_64 slice on `macos-15-intel` with min 10.13, merged with `lipo`), Flatpak,
   AppImage (Ubuntu 24.04); a `v*` tag creates a GitHub Release with all four. The Intel Mac
   job is the slowest (static FFmpeg build on older runners); that is normal.
+- **macOS link check (`ci.yml`, job `macos-link`, both slices)**: builds a probe and the real app
+  (gui + FilmCraft, no FFmpeg) on `macos-15` (arm64, min 11.0) and `macos-15-intel` (x86_64, min
+  10.13) and runs `scripts/macos-link-check.sh`: ScreenCaptureKit must be `LC_LOAD_WEAK_DYLIB`
+  and never strong, the minimum macOS must be kept, no post-10.13 framework (e.g.
+  UniformTypeIdentifiers) may be linked strongly on the 10.13 slice, and no
+  `LC_DYLD_CHAINED_FIXUPS` below macOS 12. `packaging/macos/bundle.sh` repeats it on the
+  universal binary of every DMG. What this cannot show: that the app really starts on 10.13 / 11
+  (the runners are macOS 15; only Thomas's 2011 iMac proves that) and any capture (no Screen
+  Recording permission can be granted on a hosted runner). The macOS-only unit tests of the new
+  crate's neutral logic also run in this job. From Linux: `cargo check` / `clippy --target
+  x86_64-apple-darwin` and `aarch64-apple-darwin` work for `mirrorwire-macos` (the objc2 crates
+  have no C build step); the app crate does not (the `ring` build script needs a macOS C
+  toolchain), so the app's macOS code is only compiled by the macOS jobs.
 - Artifacts are uploaded with `archive: false`, so each download is the bare `.dmg` /
   `.flatpak` / `.AppImage`.
 - **Re-runs hide artifacts:** if a job is re-run, the run page shows the latest attempt, which
