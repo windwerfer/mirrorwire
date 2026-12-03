@@ -19,6 +19,12 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("mirrorwire-film", &[]),
     ("mirrorwire-media", &["mirrorwire-proto", "mirrorwire-film"]),
     ("mirrorwire-net", &["mirrorwire-proto"]),
+    // macOS capture (D27): implements media's `FrameSource`; the only crate with `unsafe` on
+    // top of media (one module, `sys.rs`). Never depended on by proto, net or media.
+    (
+        "mirrorwire-macos",
+        &["mirrorwire-proto", "mirrorwire-media"],
+    ),
     (
         "mirrorwire-app",
         &[
@@ -26,6 +32,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "mirrorwire-media",
             "mirrorwire-net",
             "mirrorwire-film",
+            "mirrorwire-macos",
         ],
     ),
     (

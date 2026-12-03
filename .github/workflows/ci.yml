@@ -36,6 +36,48 @@ jobs:
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
+  # macOS packaging spike (M1, D27): ScreenCaptureKit must stay a WEAK load command and the minimum
+  # macOS must survive, so the universal binary still launches on 10.13 / 11 as a viewer. A tiny
+  # probe links the same bindings the presenter uses; no FFmpeg, so this is fast.
+  macos-link:
+    name: macOS link check (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            min_macos: '11.0'
+          - arch: x86_64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            min_macos: '10.13'
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.min_macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.100.0
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: link-${{ matrix.target }}-${{ matrix.min_macos }}
+      - name: Build the link probe and the neutral tests
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }} -p mirrorwire-macos --example linkprobe
+          cargo test --locked --target ${{ matrix.target }} -p mirrorwire-macos
+      - name: Assert weak ScreenCaptureKit and the minimum macOS
+        run: |
+          scripts/macos-link-check.sh target/${{ matrix.target }}/release/examples/linkprobe \
+            ${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }} ${{ matrix.min_macos }}
+      - name: Run the probe (this runner has ScreenCaptureKit)
+        run: |
+          target/${{ matrix.target }}/release/examples/linkprobe
+          target/${{ matrix.target }}/release/examples/linkprobe --touch-sck
+
   # Windows viewer build check (roadmap 7, D16). FFmpeg: shared GPL build for CI tests only (needs libx264); release builds will use LGPL.
   windows:
     name: Check (Windows)
