@@ -24,6 +24,16 @@ if echo "$LOADS" | grep -v '^LC_LOAD_WEAK_DYLIB' | grep -q 'ScreenCaptureKit'; t
 fi
 
 
+# Strongly linked frameworks that do not exist on macOS 10.13 would stop the x86_64 slice from
+# launching there (UniformTypeIdentifiers arrived in macOS 11, Network and UserNotifications in
+# 10.14). The objc2 bindings pull some of them in through default features.
+if [[ "$ARCH" == x86_64 ]]; then
+  if echo "$LOADS" | grep '^LC_LOAD_DYLIB' | grep -E '/(UniformTypeIdentifiers|Network|UserNotifications|CoreHaptics|SwiftUI|Combine)\.framework/'; then
+    echo "error: $ARCH: a framework newer than macOS 10.13 is linked strongly" >&2
+    exit 1
+  fi
+fi
+
 MINOS=$(otool -arch "$ARCH" -l "$BIN" | awk '
   $1 == "cmd" { cmd = $2 }
   cmd == "LC_BUILD_VERSION" && $1 == "minos" { print $2; exit }
