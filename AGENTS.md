@@ -45,6 +45,9 @@ reason to crash; if it can't be read, start fresh and say so. See
    xdg-desktop-portal ScreenCast API and PipeWire only. One owner-approved exception (D26,
    2026-11-22): the opt-in, off-by-default pen pressure may write to `/dev/uinput`; the app
    only *shows* the udev rule (and the Flatpak override) for the user to run, never runs them.
+   On macOS (D27, 2026-12-03) Screen Recording and Accessibility are OS permissions the user
+   grants in System Settings, not elevated privileges: Accessibility is requested only when
+   pen/keys is first used, and the app never asks for admin rights, private APIs or a driver.
 2. **No new Flatpak permissions.** The `finish-args` in
    `packaging/flatpak/io.github.windwerfer.MirrorWire.yml` are the ceiling:
    `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc`, `--share=network`,

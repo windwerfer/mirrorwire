@@ -1,8 +1,11 @@
 # macOS presenter: plan (planning only, nothing built)
 
-Status: **plan, 2026-12-03.** No code, no `Cargo.toml`, packaging, CI, `CHANGELOG`, version or tag
-was changed for this document. Decision D27 below is a **draft**; it is not in
-[decisions.md](decisions.md) and not decided.
+Status: **plan, 2026-12-03, owner answers in.** No code, no `Cargo.toml`, packaging, CI,
+`CHANGELOG`, version or tag was changed for this document. **D27 is DECIDED** in
+[decisions.md](decisions.md) (section 12 below points there). The owner answered all five
+questions on 2026-12-03 (section 13); sections 1, 5.1, 8.1, 9.3, 10.3 and 11 are updated to
+match. Where an older paragraph in sections 3 to 7 still says "later", "not in v1" or
+"optional", sections 1, 11, 12 and 13 win.
 
 Owner decision this plan serves (Thomas, 2026-12-03, t370u): start a macOS presenter. **Minimum
 macOS 12.3 (ScreenCaptureKit); no older capture path** (no CGDisplayStream, no pre-12.3 code).
@@ -35,16 +38,17 @@ presenter: iMac 2017 (i5, Radeon Pro 575, Ventura 13.7.8).
 
 | Question | Answer |
 |---|---|
-| Capture | ScreenCaptureKit `SCStream` + `SCContentFilter` (display; window optional later), macOS 12.3+. Display capture first. |
+| Capture | ScreenCaptureKit `SCStream` + `SCContentFilter` (display **and** single window, both in v1, with a picker in the presenter UI; D27), macOS 12.3+. Display capture first (M1), windows in M4. |
 | Cursor | **Not burned in**: `showsCursor = false`; the cursor goes to the viewer as coordinates through the existing `CursorEvent` path. SCK has **no cursor metadata** (§3.1), so position comes from polling the system cursor position and the image from `NSCursor.currentSystem` (deprecated in macOS 27, §3.1). |
 | Encode | **FFmpeg `h264_videotoolbox`** (already wired in `encode/ffmpeg.rs`) first, fed with a CPU copy of the captured frame. Direct `VTCompressionSession` only if the iMac numbers say the FFmpeg path misses the latency budget or cannot do IDR on demand (§4). |
-| Input | `CGEvent` (pointer, buttons, the four remote keys). Needs the user's **Accessibility** permission, requested only when the viewer first uses pen or remote keys. Scroll, right-click and arbitrary keys do **not exist in our protocol today**; adding them is a protocol bump and is out of v1 (§5). |
-| Pen pressure | **Not in v1.** `CGEvent` has public tablet pressure fields, but nothing public says that apps treat a synthetic, driverless event as a tablet pen. Time-boxed hardware spike in M3; pointer-only if it fails (§5.3). |
+| Input | `CGEvent` (pointer, left button, the four remote keys) in M2; **scroll, right/middle button and arbitrary keys arrive with protocol 15 in M3, on Linux and macOS together** (owner decision, D27). Needs the user's **Accessibility** permission, requested only when the viewer first uses pen or remote keys. |
+| Pen pressure | **Not in v1.** `CGEvent` has public tablet pressure fields, but nothing public says that apps treat a synthetic, driverless event as a tablet pen. Time-boxed Krita spike in M5 (after input and protocol 15); pointer-only if it fails (§5.4). |
 | **Extend** | **Not possible with public API.** Apple DTS: "No, not a public one" (§6). **The macOS presenter is mirror-only.** |
 | Discovery | mDNS via `mdns-sd` as on the other platforms. macOS 15+: **Local Network permission** (user alert) covers advertising and sending UDP to the viewer. macOS 12.3 to 14: no such permission (§7). |
+| Signing | Ad-hoc today (D9). **Trial (M6):** a self-signed certificate from a CI secret to keep the TCC identity stable across updates; outcome pending, instructions for the owner in §9.3. |
 | Packaging | Keep the universal DMG minima (D9). Presenter code must not make the app unlaunchable on 10.13 / 11 (**main packaging risk**: the ScreenCaptureKit framework does not exist there, §9.2). Runtime gate disables the Presenter button below 12.3. |
 | `unsafe` | Needed in our code in about 3 small sites in one new crate (§8). Owner report, required before implementation. |
-| Protocol | **No bump (stays 14)** for M1 to M4. |
+| Protocol | **Stays 14 through M1 and M2. M3 bumps it to 15** (scroll, right/middle button, arbitrary keys) on Linux and macOS, both viewers, `protocol.md` and `CHANGELOG.md` in that milestone. M4 to M7 add no wire change. |
 
 ## 2. What exists today (verified in the repo)
 
@@ -131,7 +135,7 @@ presenter: iMac 2017 (i5, Radeon Pro 575, Ventura 13.7.8).
      main-thread rules apply (objc2 expresses them with `MainThreadMarker`).
    - **Fallback:** if cursor polling cannot be made to work (permission, main-thread cost),
      `showsCursor = true` and `CursorCapture::Embedded`, exactly like the Linux embedded
-     fallback; the GUI line already reports "cursor embedded". Decide in M3 from the hardware
+     fallback; the GUI line already reports "cursor embedded". Decide in M5 from the hardware
      result; M1 may start with Embedded to get video on screen first.
 5. **Colours.** The pipeline label is BT.601 limited (protocol.md section 3, decision log
    2026-11-29). Two safe orders:
@@ -242,7 +246,7 @@ labels, Annex B output the viewers already parse. Intra refresh optional (not on
 2. **Gate in M1** on iMac numbers (loopback-style stats: capture_to_encoded, decode, end-to-end;
    same args before/after): if (a) IDR on demand is not a real IDR, or (b) capture to encoded
    exceeds what the Linux x264 path does on the T480s (about 6 ms per the 2026-12-02 handoff)
-   by a margin Thomas can feel, then **M5 = Option B** (direct VT, with 420v zero-copy).
+   by a margin Thomas can feel, then **M7 = Option B** (direct VT, with 420v zero-copy).
 3. **Fallback chain on macOS** (fix `Encoder::new`'s `Auto` order, which lists the impossible
    `X264`): VideoToolbox hardware (`allow_sw=0`) -> VideoToolbox with `allow_sw=1` (Apple's own
    software encoder; availability **[unverified]**, test on the iMac) -> FilmCraft (pure Rust,
@@ -261,11 +265,13 @@ per axis over the mirrored picture), `PenMode(bool)`. Mapping to macOS:
 | `Move` | `mouseMoved` (`leftMouseDragged` while a stroke is down) | **[Apple]** `CGEventType` list has both; created with `CGEvent(mouseEventSource:mouseType:mouseCursorPosition:mouseButton:)` |
 | `Down` / `Up` | `leftMouseDown` / `leftMouseUp` | same |
 | keys | `keyDown` / `keyUp` with a virtual keycode | Right arrow, Left arrow, Space, Escape. The keycode constants are Apple's `Events.h` values, **[unverified]** here; verify on hardware. Layout independent. |
-| scroll | `scrollWheel` | **no protocol message exists**; out of v1 |
-| right/middle | `rightMouse*` / `otherMouse*` | **no protocol message exists**; out of v1 |
+| scroll | `scrollWheel` | **M3 (protocol 15)**; no message exists before that |
+| right/middle | `rightMouse*` / `otherMouse*` | **M3 (protocol 15)** |
+| arbitrary keys | `keyDown` / `keyUp` | **M3 (protocol 15)**; key identity on the wire (a keysym or a layout-independent code) is decided in M3 and written to `protocol.md`; modifiers and text input to be designed there |
 
-Adding scroll, a right button or arbitrary keys is a wire change (new `RemoteInput` variants):
-**protocol bump to 15**, Linux must implement it too. Not part of M1 to M4. Question Q3.
+Scroll, a right/middle button and arbitrary keys are a wire change (new `RemoteInput` variants
+and viewer capture): **owner decision 2026-12-03 (D27): protocol 15, on Linux and macOS
+together, as its own milestone M3.** M2 ships only what protocol 14 carries.
 
 ### 5.2 Permission (Accessibility) and UI
 
@@ -337,7 +343,7 @@ Adding scroll, a right button or arbitrary keys is a wire change (new `RemoteInp
 **Verdict:** the *API calls exist and are public*, so no private API is needed to try. Whether
 it *works* cannot be known from documentation. **Plan: v1 = pointer-only** (as Linux without the
 opt-in), `pressure` ignored on macOS, the GUI says "Pen pressure is not available on macOS" next
-to the setting. **M3 includes one time-boxed spike (about half a session plus an hour of
+to the setting. **M5 includes one time-boxed spike (about half a session plus an hour of
 Thomas's time):** post a proximity event then tablet-flavoured mouse events with
 `mouseEventPressure` and `tabletEventPointPressure`, and look at Krita's tablet tester. If it
 shows pressure, wire it behind the same opt-in as D26; if not, record "no" in the decision log
@@ -430,7 +436,7 @@ All versions are what docs.rs / crates.io showed on 2026-12-03.
 | `objc2-core-graphics` | 0.3.2 **[crate]** | Zlib OR Apache-2.0 OR MIT | `CGEvent` (default feature), display functions (`CGDirectDisplay`, ...), `CGWindow`; also screen-capture access functions (**[unverified]** which are bound) | input injection and display bounds |
 | `objc2-application-services` | 0.3.2 **[crate]** | Zlib OR Apache-2.0 OR MIT | `HIServices`, `Accessibility`, `AXUIElement`, `AXValue` flags | whether `AXIsProcessTrusted*` is bound: **[unverified]** |
 | `objc2-app-kit` | 0.3.x (**[unverified]** not fetched) | same family expected | `NSCursor`, `NSEvent` | cursor image and position; main-thread only |
-| `objc2-video-toolbox` | 0.3.2 **[crate]** | Zlib OR Apache-2.0 OR MIT | `VTCompressionSession` | **only for M5 (Option B)**; not needed for v1 |
+| `objc2-video-toolbox` | 0.3.2 **[crate]** | Zlib OR Apache-2.0 OR MIT | `VTCompressionSession` | **only for M7 (Option B)**; not needed for v1 |
 | `dispatch2` | 0.3 to 0.4 (range **[crate]**) | Zlib OR Apache-2.0 OR MIT (**[unverified]**, verify) | serial dispatch queue for SCK callbacks | |
 | `block2` | 0.6 to 0.7 (range **[crate]**) | MIT-family (**[unverified]**, verify) | completion-handler blocks (`startCapture`, `SCShareableContent`) | |
 
@@ -454,7 +460,7 @@ we use; the M1 session must list them exactly, not guess). That drives §8.1.
 | `scap`, `cidre` and similar higher-level capture/media crates | licence and unsafe-surface not verified; higher-level wrappers hide where `unsafe` lives, against D15's "tell the owner where" |
 | any `CGVirtualDisplay` wrapper | private API (§6) |
 | a Swift or Objective-C shim compiled in the build | adds a second language and toolchain to CI and a larger, less reviewable FFI surface than the small Rust sites below |
-| `ffmpeg-next` VideoToolbox hwaccel context for zero-copy | possible later, but it widens the existing FFmpeg `unsafe`; revisit only with M5 numbers |
+| `ffmpeg-next` VideoToolbox hwaccel context for zero-copy | possible later, but it widens the existing FFmpeg `unsafe`; revisit only with M7 numbers |
 
 ### 8.1 D15 unsafe report (for the owner, before any implementation session writes `unsafe`)
 
@@ -480,16 +486,26 @@ the `unsafe` sits in a crate that already holds FFmpeg `unsafe`, which makes the
 | # | Where (`sys.rs`) | What | Why unavoidable | Containment / invariant | Safe alternative considered, why not enough |
 |---|---|---|---|---|---|
 | 1 | The SCK output/delegate class: `define_class!` implementing `SCStreamOutput` and `SCStreamDelegate` | Our Rust type receives Objective-C callbacks (`stream:didOutputSampleBuffer:ofType:`, `stream:didStopWithError:`) | The framework calls *into* us through an Objective-C protocol; objc2 requires `unsafe impl` for protocol conformance in the class definition because the compiler cannot check the selector/type contract. There is no callback-free SCK API. | One class, one file; the callback only validates the status, locks, copies bytes (site 2), unlocks, and sends through a bounded channel (`try_send`, never blocks the SCK queue). Class holds only `Send + Sync` data (a channel sender, atomics). | `SCScreenshotManager` (single frames, macOS 14+: not baseline, too slow). A Swift/ObjC shim: needs another toolchain, bigger FFI. An objc2 safe helper that hides the macro: none exists. |
-| 2 | `with_locked_pixels(&CVPixelBuffer, f)` | Lock the buffer's `IOSurface`, read the base address and per-plane stride into a `&[u8]` for the copy, unlock | Core Video exposes the surface memory only as a raw base-address pointer with a row stride; making a slice of it is a raw-pointer to slice conversion the compiler cannot verify. | One function; creates the slice only between the lock and the unlock call (RAII guard type that unlocks on drop, so an early return cannot leak the lock); length = `bytes_per_row * height` checked with `checked_mul` and compared to the plane size reported by Core Video; the slice never escapes the closure; copies into `Vec<u8>` immediately. | Using `objc2-io-surface` / `objc2-core-video` safe accessors: they return the pointer; the slice step stays ours. Asking SCK for a CPU-readable *copy*: there is none (the delivered object is the surface). Zero-copy in M5 would remove this site but add the VT ones. |
+| 2 | `with_locked_pixels(&CVPixelBuffer, f)` | Lock the buffer's `IOSurface`, read the base address and per-plane stride into a `&[u8]` for the copy, unlock | Core Video exposes the surface memory only as a raw base-address pointer with a row stride; making a slice of it is a raw-pointer to slice conversion the compiler cannot verify. | One function; creates the slice only between the lock and the unlock call (RAII guard type that unlocks on drop, so an early return cannot leak the lock); length = `bytes_per_row * height` checked with `checked_mul` and compared to the plane size reported by Core Video; the slice never escapes the closure; copies into `Vec<u8>` immediately. | Using `objc2-io-surface` / `objc2-core-video` safe accessors: they return the pointer; the slice step stays ours. Asking SCK for a CPU-readable *copy*: there is none (the delivered object is the surface). Zero-copy in M7 would remove this site but add the VT ones. |
 | 3 | Permission FFI: `CGPreflightScreenCaptureAccess`, `CGRequestScreenCaptureAccess`, `AXIsProcessTrustedWithOptions` | Plain C calls returning `bool`; the last takes a CF dictionary | If `objc2-core-graphics` / `objc2-application-services` bind them as `unsafe fn` (extern C), calling needs `unsafe`. If they bind them safe, this site disappears. | A 3-function wrapper returning an enum; no pointers cross; the dictionary is built with safe `objc2-core-foundation` types or avoided (use the non-prompting `AXIsProcessTrusted` and open the system pane ourselves). | Spawning `/usr/bin/open` or a helper: cannot read the state. Hand-written `extern "C"` blocks: strictly worse (we would write the `unsafe`). |
 | 4 | `CGEvent` creation and `post` | Build and post mouse/key events | `objc2-core-graphics` may mark `CGEvent::new_*` / `post` as `unsafe` (raw `CFTypeRef` options); **[unverified]** | `input.rs` wrapper, input already range-checked (`x`/`y` clamped, only the four keys, finite numbers); the event is created, posted, dropped in one function. | none safe if the bindings are `unsafe`; if safe, no site |
-| 5 | M3: `NSCursor::currentSystem` image to bytes | The cursor image becomes RGBA bytes | `NSBitmapImageRep`/`CGImage` pixel access: same pattern as site 2 | reuse site 2's guard | `showsCursor = true` (Embedded) avoids this site entirely: the fallback |
-| 6 | **M5 only** (direct VT, if chosen) | `VTCompressionSessionCreate` with an output callback, `EncodeFrame`, CF dictionary properties, `CVPixelBuffer` hand-over | C callback and raw CF types; cross-thread buffer ownership would need `unsafe impl Send` | Encode on the SCK serial queue so no buffer crosses threads; keep the session in one struct with a `Drop` that invalidates it first | FFmpeg path (v1). This is why Option B is gated by numbers. |
+| 5 | M5: `NSCursor::currentSystem` image to bytes | The cursor image becomes RGBA bytes | `NSBitmapImageRep`/`CGImage` pixel access: same pattern as site 2 | reuse site 2's guard | `showsCursor = true` (Embedded) avoids this site entirely: the fallback |
+| 6 | **M7 only** (direct VT, if chosen) | `VTCompressionSessionCreate` with an output callback, `EncodeFrame`, CF dictionary properties, `CVPixelBuffer` hand-over | C callback and raw CF types; cross-thread buffer ownership would need `unsafe impl Send` | Encode on the SCK serial queue so no buffer crosses threads; keep the session in one struct with a `Drop` that invalidates it first | FFmpeg path (v1). This is why Option B is gated by numbers. |
+
+**Window capture (M4) adds no new kind of site.** A window filter (`SCContentFilter(desktopIndependentWindow:)`)
+and `SCShareableContent` enumeration are plain Objective-C calls through the same objc2 bindings;
+the callback class (site 1) and the pixel lock (site 2) are reused unchanged. Expected added
+`unsafe`: none, unless the objc2 bindings for `SCShareableContent` completion handlers or
+window/display properties are `unsafe fn` (block-based async API: a completion-handler block
+may need an `unsafe` call, **[unverified]**). M4 must list every such call in its D15 report. A
+window size that changes while streaming (resize, minimise) is handled by reconfiguring the
+stream, not by raw buffers.
 
 **Estimate:** M1 introduces sites 1 and 2 (and 3 if bound unsafe): on the order of 50 to 80 lines
 of `unsafe`-adjacent code including the `// SAFETY:` comments, in one module. M2 adds site 4
-(maybe zero). M3 adds site 5 (maybe zero with the Embedded fallback). M5 adds site 6 (about 150
-lines) **and requires a fresh owner report**. **No `unsafe impl Send`/`Sync` in M1 to M4**: the
+(maybe zero). M3 (protocol 15) adds a keycode map (safe) and more `CGEvent` calls inside site 4,
+no new site. M4: see above. M5 adds site 5 (maybe zero with the Embedded fallback). M7 (optional)
+adds site 6 (about 150 lines) **and requires a fresh owner report**. **No `unsafe impl Send`/`Sync` in M1 to M6**: the
 design copies bytes out in the callback so no Core Video object crosses a thread. If a later
 change needs one, that is a new D15 report.
 
@@ -528,7 +544,7 @@ real source)**:
 1. **Weak-link the framework** (linker flag `-weak_framework ScreenCaptureKit`, set from the new
    crate's `build.rs` for macOS; Apple's linker feature, from general knowledge **[unverified]**
    whether it overrides a crate's strong directive). Check mechanically in CI with
-   `otool -l` that the load command is `LC_LOAD_WEAK_DYLIB` (a new `bundle.sh` assertion in M4).
+   `otool -l` that the load command is `LC_LOAD_WEAK_DYLIB` (a new `bundle.sh` assertion in M6).
 2. **Resolve at runtime** (`dlopen` of the framework path when the version gate passes, then
    look up classes by name) so the binary carries no link to it.
 3. **Helper executable** inside the `.app` (a second Mach-O built for 12.3+, started only when
@@ -559,21 +575,109 @@ the 10.13 launch.
 - The presenter window and the README must say it in one sentence, shown when the permission
   is missing: *"If MirrorWire was updated, switch the old MirrorWire entry off and on again or
   remove it with the minus button, then add it."*
-- **Mitigation, not decided (Q7):** a stable self-signed certificate used by CI would keep the
-  designated requirement constant. It needs a private key as a CI secret (AGENTS.md §5: ask the
-  owner; §1.6: never in the repo) and is **[unverified]** to satisfy TCC (Apple's wording
-  mentions an Apple-issued identity). Recommendation: v1 accepts the resets; try a stable
-  identity only as a later measured experiment.
+- **Mitigation, decided as a trial (owner 2026-12-03, D27; D9 stays ad-hoc until measured):**
+  sign CI builds with a **self-signed code-signing certificate** kept as a CI secret, so the
+  designated requirement stays the same across builds. Whether TCC (Screen Recording,
+  Accessibility, Local Network) then keeps the grant across an update is **[unverified]**
+  (Apple staff say a stable signing identity helps and only mention Apple-issued ones). "A test
+  is enough": M6 runs it and records the result in HANDOFF and decisions.md.
+  The trial changes nothing for Gatekeeper: the DMG stays un-notarized (D9), users still
+  open it via right-click > Open.
+
+#### 9.3.1 What Thomas must create (instructions only; nothing here is a secret)
+
+**Never paste the private key, the `.p12` or its password in chat, an issue, a commit or a log.**
+Do it on a machine you trust; the agent never asks for these values.
+
+1. Make the certificate (any Linux or macOS shell with OpenSSL 3; the file names are examples).
+   Code signing needs the `codeSigning` extended key usage:
+   ```sh
+   cat > mw-sign.cnf <<'CNF'
+   [req]
+   distinguished_name = dn
+   x509_extensions = ext
+   prompt = no
+   [dn]
+   CN = MirrorWire Signing
+   [ext]
+   basicConstraints = critical,CA:false
+   keyUsage = critical,digitalSignature
+   extendedKeyUsage = critical,codeSigning
+   CNF
+   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -config mw-sign.cnf \
+     -keyout mw-sign.key -out mw-sign.crt
+   ```
+   (Ten years so the identity does not change for a long time. If it ever has to be replaced,
+   every user re-grants once, like today.)
+2. Package it as `.p12`. macOS `security import` has refused OpenSSL 3's default PKCS#12
+   encryption in the past **[unverified, from third-party reports]**; use the legacy algorithms:
+   ```sh
+   openssl pkcs12 -export -inkey mw-sign.key -in mw-sign.crt -name "MirrorWire Signing" \
+     -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -out mw-sign.p12
+   ```
+   Choose an export password when asked (a long random one from your password manager).
+3. Create three GitHub **repository secrets** (Settings > Secrets and variables > Actions), with
+   the GitHub web page or `gh secret set NAME < file` so values never appear on a command line:
+   - `MACOS_SIGN_P12_BASE64`: the output of `base64 -w0 mw-sign.p12` (on macOS `base64 -i mw-sign.p12`);
+   - `MACOS_SIGN_P12_PASSWORD`: the export password;
+   - `MACOS_SIGN_KEYCHAIN_PASSWORD`: any new random string (protects the temporary CI keychain).
+   (AGENTS.md section 5: adding a CI secret is the owner's act; the agent only reads these names in the workflow.)
+4. Keep `mw-sign.key` and `mw-sign.p12` in your password manager or encrypted backup, then
+   delete the loose copies. **Do not commit them.** Do not add them to the repo even encrypted
+   (rule 1.6). `mw-sign.crt` (public) may be kept anywhere.
+5. Tell the agent only "the three secrets exist". It never needs the values.
+
+#### 9.3.2 CI procedure (for M6; macOS job, secrets from the step `env`, never echoed)
+
+```sh
+KC="$RUNNER_TEMP/mw-sign.keychain-db"
+security create-keychain -p "$MACOS_SIGN_KEYCHAIN_PASSWORD" "$KC"
+security set-keychain-settings -lut 21600 "$KC"                # no auto-lock during the job
+security unlock-keychain -p "$MACOS_SIGN_KEYCHAIN_PASSWORD" "$KC"
+echo "$MACOS_SIGN_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/mw-sign.p12"
+security import "$RUNNER_TEMP/mw-sign.p12" -k "$KC" -P "$MACOS_SIGN_P12_PASSWORD" -T /usr/bin/codesign
+rm -f "$RUNNER_TEMP/mw-sign.p12"
+security set-key-partition-list -S apple-tool:,apple: -s -k "$MACOS_SIGN_KEYCHAIN_PASSWORD" "$KC"   # let codesign use the key without a prompt
+security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+HASH=$(security find-identity -p codesigning "$KC" | awk '/MirrorWire Signing/ {print $2; exit}')
+codesign --force --deep --sign "$HASH" --keychain "$KC" MirrorWire.app   # replaces `--sign -`
+```
+Notes **[all unverified until the M6 run; sources: `security(1)`/`codesign(1)` man pages and
+Apple's code-signing documentation]**: a self-signed certificate is not "trusted", so
+`find-identity -v` may list zero valid identities while `-p codesigning` without `-v` lists it;
+signing by the SHA-1 hash from the plain list is the intended workaround. If codesign still
+refuses, `security add-trusted-cert -p codeSign -k "$KC" mw-sign.crt` is the next thing to try
+(it can ask for authorisation on a normal Mac but is not expected to on an ephemeral runner;
+record what happened). Always `security delete-keychain "$KC"` in a final `if: always()` step.
+Hardened runtime stays off (no `-o runtime`).
+
+**How to verify the designated requirement is stable across two builds (the actual trial):**
+1. Build and sign twice from different commits (or the same commit twice).
+2. For each `.app`: `codesign -d -r- MirrorWire.app` prints the designated requirement.
+   Expected for a self-signed leaf: `identifier "io.github.windwerfer.MirrorWire" and certificate
+   leaf = H"<sha1 of the leaf certificate>"`; the **hash must be identical in both builds**.
+   Ad-hoc builds, in contrast, print a `cdhash H"..."` requirement that differs per build.
+3. `codesign --verify --deep --strict MirrorWire.app` passes; `codesign -dv --verbose=4`
+   shows the same `Authority=MirrorWire Signing` and `TeamIdentifier=not set`.
+4. CI asserts steps 2 and 3 (a diff of the two requirement strings) and fails if they differ.
+5. **The part CI cannot answer, done by Thomas on the iMac 2017 (hardware step 2):** install
+   build A, grant Screen Recording (and Accessibility), quit; install build B over it (same
+   path), start the presenter and note whether capture works **without** a new prompt. Then
+   say "kept" or "reset" in HANDOFF. Repeat once with Local Network only on a macOS 15 Mac,
+   if one is ever available. If "reset": the trial failed, D9 stays ad-hoc, the secrets can be deleted.
+6. The result decides: kept = D9 changes to the self-signed identity (an owner confirmation
+   and a D9 text update in the same commit); reset = trial closed, note in decisions.md.
+- The README sentence about re-granting after updates (above) stays until the trial succeeds.
 - Hardened runtime and entitlements: none today (`codesign` without `-o runtime`), none needed
   for a non-sandboxed ad-hoc app on the known paths **[unverified]**. If notarization ever
   arrives, hardened runtime would need review of entitlements for capture and Accessibility;
   out of scope. **Do not enable the App Sandbox.**
-- Info.plist additions in M4: `NSScreenCaptureUsageDescription` (see §3.3). There is **no
+- Info.plist additions in M6: `NSScreenCaptureUsageDescription` (see §3.3). There is **no
   usage-description key for Accessibility** that I could confirm; the system prompt text is the
   system's (**[unverified]**). `LSMinimumSystemVersion` stays `@MIN_MACOS@` (10.13).
 - Each ad-hoc build needs a **unique main-executable UUID** for Local Network privacy
   (TN3179): the linker emits one by default; CI should assert `otool -l` shows `LC_UUID`
-  and that the two slices differ (cheap check in M4).
+  and that the two slices differ (cheap check in M6).
 
 ## 10. CI and testing
 
@@ -597,7 +701,7 @@ the 10.13 launch.
   it first and, if it works, add it to `cargo xtask ci` as a Linux-side type check. Linking and
   running need a Mac.
 
-### 10.2 Tests that need no Mac (to write in M1 to M3)
+### 10.2 Tests that need no Mac (to write in M1 to M5)
 
 Coordinate mapping (0..65535 to points, negative display origins, scale, clamping, display
 gone); permission state to message mapping; version gate parsing; Mirror/Extend setting
@@ -616,8 +720,8 @@ TCC attribution, §7).
    Presenter message.
 2. **Screen Recording:** fresh state: press Presenter, see the system alert and the in-app
    message; grant; quit and reopen; capture works. Then deny/remove and check the message and
-   the "Details" error text. Then update the app (second ad-hoc build) and note whether the grant
-   survived.
+   the "Details" error text. Then update the app (second build; ad-hoc until M6, self-signed
+   in the M6 trial) and note whether the grant survived.
 3. **Capture:** with an existing viewer (T480s Fedora, Android tablet, or the Mac viewer on
    another machine), 60 fps and 30 fps; the 5K display (if 5K) is scaled to the encode size;
    record `capture_to_encoded`, `capture_to_decoded` (loopback-style stats), CPU use, dropped
@@ -634,79 +738,72 @@ TCC attribution, §7).
    available, repeat the connect test there (Thomas's iMac is 13.7.8, so the 15+ behaviour in
    this plan stays **unverified until such a Mac is used**: the 2011 iMac viewer runs 15 via
    OCLP but is not a presenter). Test with the macOS firewall on and off.
-8. **Accessibility + input:** pen on in a viewer: the permission message and System Settings
+8. **Accessibility + input (M2; M3 repeats it for the protocol 15 inputs):** pen on in a viewer: the permission message and System Settings
    flow; pointer move, click, drag (map accuracy at the four corners and the centre); the four
    remote keys in Keynote/PowerPoint; retina vs scaled resolution; menu bar/Dock region;
    second display if Thomas has one (origin and negative coordinates).
-9. **Pressure spike (M3 only):** Krita (free) tablet tester, §5.4.
-10. **Extend:** confirm the setting is disabled with the message and `--mode extend` starts in
+9. **Pressure spike (M5, after M2 and M3):** Krita (free) tablet tester, §5.4.
+10. **Protocol 15 (M3):** from the desktop viewer and the Android APK: scroll in a browser, right-click context menu, a few arbitrary keys (letters, Enter, Backspace, arrows, a shortcut with a modifier); the same on the T480s Linux presenter. Both viewers and both presenters on the same release.
+11. **Window capture (M4):** the picker lists displays and windows; capture one window; move, resize, minimise and close it; a window on a second display; the stream ends with a visible message when the window is gone.
+12. **Signing trial (M6):** see §9.3.2 step 5 (build A, grant, build B over it: kept or reset).
+13. **Extend:** confirm the setting is disabled with the message and `--mode extend` starts in
     Mirror.
 
-## 11. Phases
+## 11. Phases (re-planned 2026-12-03 after the owner's answers)
 
 Each milestone is a **separate fresh session**; each ends green on the gates (`cargo xtask ci`:
 fmt, layer check, clippy `-D warnings`, tests, loopback; `cargo deny`; `cargo audit`) and with
 the hardware checklist handed to Thomas. Effort is rough (one session about 3 to 5 hours of
-agent work); hardware rounds with Thomas are extra.
+agent work); hardware rounds with Thomas are extra. **No release, tag or version bump in any
+milestone** unless the owner says so. M3 changes the protocol; **say so loudly in its commit
+messages, `protocol.md`, `CHANGELOG.md` and HANDOFF.**
 
 | M | Goal | Main files (likely) | Needs Thomas | Protocol |
 |---|---|---|---|---|
-| **M1** (about 2 sessions, 900 to 1300 LOC) | **Capture + encode to an existing viewer, Mirror only, display only.** Start with the packaging spike (§9.2: weak link / runtime load, `cargo check --target` from Linux). New crate `mirrorwire-macos` (`sys.rs` with sites 1 and 2, neutral module), a `FrameSource` impl, `PRESENT_AVAILABLE` runtime gate, Screen Recording flow and messages (§3.3), Mirror forced (§6), the `Encoder::new` macOS `Auto` order fix (§4.4), FilmCraft enabled in the DMG build if needed, README + docs, D15 report with the exact `unsafe` list. | new `crates/mirrorwire-macos/`; `media/src/source/mod.rs`; `media/src/encode/mod.rs`; `app/src/gui/mod.rs` and `presenter/`; `Cargo.toml` of media/app; `xtask` layer check; `packaging/macos/Info.plist.in`; `.github/workflows/build.yml` (build flags only) | Hardware steps 1 to 5 and 7; numbers for the §4.4 gate | **No** |
-| **M2** (about 1 session, 350 to 500 LOC) | **Input:** pointer move/click/drag and the four keys via `CGEvent`; coordinate mapping (§5.3) as a pure function with tests; Accessibility flow and message (§5.2), asked only when pen/keys is first used; `FrameSource::remote_input` returns the channel. | `mirrorwire-macos` (`input.rs`, neutral mapping), `app/src/presenter/`, GUI strings | Hardware step 8 | **No** (scroll/right-click/other keys need bump 15: not here) |
-| **M3** (about 1 session, 300 to 450 LOC; plus a half-session spike) | **Cursor metadata** (§3.2.4: position polling, `NSCursor` image, `CursorEvent`), the Embedded fallback; **pen pressure spike** (§5.4) with a documented yes/no; if yes, wire behind the D26-style opt-in; if no, record it in decisions and keep pointer-only. | `mirrorwire-macos`, `app` presenter cursor wiring, GUI pen-pressure setting text | Hardware steps 6 and 9; Krita installed | **No** (`pressure` already exists, protocol 11) |
-| **M4** (about 1 to 2 sessions, 250 to 400 LOC of script/CI/docs) | **Packaging and docs:** `bundle.sh` assertions (weak load command, `LC_UUID`, min versions), Info.plist keys and texts, a macOS CI job that builds and runs the neutral tests, README macOS presenter section (permissions, re-grant after updates, mirror-only), `testing.md`/`architecture.md`/`roadmap.md`, `decisions.md` D27 once the owner accepts it. **No release, tag or version bump** (owner decision). | `packaging/macos/*`, `.github/workflows/ci.yml` + `build.yml`, docs | Final end-to-end on the iMac 2017; the 10.13 launch on the 2011 iMac | **No** |
-| **M5** (optional, about 2 sessions, 400 to 600 LOC, **only if the M1 numbers fail the §4.4 gate**) | Direct `VTCompressionSession` with 420v zero-copy from SCK; its own D15 report (site 6); window capture and display picker polish can ride along. | `mirrorwire-macos/src/vt.rs`, `media/encode` backend enum | Hardware latency comparison A vs B | **No** |
+| **M1** (about 2 sessions, 900 to 1300 LOC) | **Weak-link / packaging spike first** (§9.2: weak link or runtime load of ScreenCaptureKit so the universal DMG still launches on 10.13/11; `cargo check --target` from Linux, `otool` assertions). Then **SCK display capture + `h264_videotoolbox` encode to an existing viewer**, Mirror only: new crate `mirrorwire-macos` (`sys.rs` sites 1 and 2, neutral module), `FrameSource` impl, `PRESENT_AVAILABLE` runtime gate, Screen Recording flow and messages (§3.3), Mirror forced (§6), and the **`Encoder::new` Auto -> x264 fallback fix on macOS** (§4.4: the static LGPL FFmpeg has no x264, so the real order is VideoToolbox, VT with `allow_sw`, FilmCraft; error message in the GUI). FilmCraft enabled in the DMG build if needed, README + docs, D15 report with the exact `unsafe` list. | new `crates/mirrorwire-macos/`; `media/src/source/mod.rs`; `media/src/encode/mod.rs`; `app/src/gui/mod.rs` and `presenter/`; `Cargo.toml` of media/app; `xtask` layer check; `packaging/macos/Info.plist.in`; `.github/workflows/build.yml` (build flags only) | Hardware steps 1 to 5 and 7; numbers for the §4.4 gate | **No (14)** |
+| **M2** (about 1 session, 350 to 500 LOC) | **Input with what protocol 14 carries:** pointer move, left button, drag, the four remote keys via `CGEvent`; coordinate mapping (§5.3) as a pure function with tests; Accessibility flow and message (§5.2), asked only when pen/keys is first used; `FrameSource::remote_input` returns the channel. | `mirrorwire-macos` (`input.rs`, neutral mapping), `app/src/presenter/`, GUI strings | Hardware step 8 | **No (14)** |
+| **M3** (**own milestone, own session, about 2 to 3 sessions**, 900 to 1500 LOC across five crates) | **Protocol 15: scroll, right/middle button, arbitrary keys, on Linux and macOS.** (a) `mirrorwire-proto`: new `RemoteInput`/control variants (scroll with axis and step or pixel delta, button enum, key with a defined identity and modifiers), bounds and rate limits (rule 1.9), `PROTOCOL_VERSION` 14 -> 15, unit tests (fail-before) in proto and net; (b) **Linux presenter:** portal `NotifyPointerAxis` / `NotifyPointerAxisDiscrete`, `NotifyPointerButton` (BTN_RIGHT/BTN_MIDDLE), `NotifyKeyboardKeysym` for arbitrary keys (RemoteDesktop portal, no uinput, D1; no new permission); `remote.rs` and the combined-session route; the closed-enum safety of the 2026-11-18 entry is replaced by a **bounded** key model, so a paired viewer can now type (state this in `protocol.md` and the security notes: pairing already means trust, rate limit, length limit); (c) **desktop viewer:** capture scroll, secondary/middle buttons, key events in pen/remote mode; (d) **Android viewer:** touch gestures for scroll and right-click (two-finger, long press) and a soft keyboard or key row; (e) **macOS presenter:** the same inputs via `CGEvent` (`scrollWheel`, `rightMouse*`/`otherMouse*`, `keyDown`/`keyUp`, keycode map); (f) `protocol.md`, README, `CHANGELOG.md` (breaking: presenter, desktop viewer and APK update together, D6), docs/agents; the old 14 path is deleted, no compatibility. Split into several commits (proto + tests, Linux presenter, viewers, macOS). | `crates/proto`, `crates/net` (tests), `media/src/source/remote.rs` and `portal.rs`, `app/src/viewer*`, `app/src/gui/video.rs`, the Android crate (`session.rs`, `app.rs`), `mirrorwire-macos/input.rs`, `docs/agents/protocol.md`, `CHANGELOG.md` | Linux part: the T480s (portal axis/buttons/keys); hardware step 10 on both presenters and both viewers | **YES: 14 -> 15** |
+| **M4** (about 1.5 sessions, 450 to 700 LOC) | **Window capture + picker** (owner decision: in v1): `SCShareableContent` enumeration, `SCContentFilter(desktopIndependentWindow:)`, a **window/display picker in the presenter UI** (list with names, refresh, the chosen target saved in settings, a visible message when the window is gone or covered/minimised), stream reconfiguration on resize, D15 addendum (§8.1). Pure parts (picker model, state machine, size handling) in the neutral module, tested on Linux. | `mirrorwire-macos` (`capture.rs`, neutral picker model), `app/src/gui/` presenter UI, `settings` | Hardware step 11 | **No (15)** |
+| **M5** (about 1.5 sessions, 300 to 450 LOC; plus a half-session spike) | **Krita pressure spike** (§5.4, time-boxed, after M2 and M3, Thomas installs Krita) with a documented yes/no; then **cursor metadata** (§3.2.4: position polling, `NSCursor` image, `CursorEvent`) and the Embedded fallback. If pressure works: wire it behind a D26-style opt-in; if not: record it in decisions and stay pointer-only. | `mirrorwire-macos`, `app` presenter cursor wiring, GUI pen-pressure text | Hardware steps 6 and 9; Krita installed | **No (15)** (`pressure` already exists, protocol 11) |
+| **M6** (about 1 to 2 sessions, 250 to 450 LOC of script/CI/docs) | **Packaging, CI, signing trial, docs:** `bundle.sh` assertions (weak load command, `LC_UUID`, min versions), Info.plist keys and texts, a macOS CI job (build + neutral tests), the **signing trial** (§9.3: keychain import of the base64 `.p12` secret, `codesign` by identity hash, a CI assertion that the designated requirement is the same in two builds), README macOS presenter section (permissions, re-grant note until the trial succeeds, mirror-only, window capture), `testing.md`/`architecture.md`/`roadmap.md`. **No release, tag or version bump.** Needs the three secrets from §9.3.1; **without them the trial step is skipped (job stays ad-hoc and green).** | `packaging/macos/*`, `.github/workflows/ci.yml` + `build.yml`, docs | **The three CI secrets (instructions §9.3.1, only Thomas can create them)**; end-to-end on the iMac 2017 incl. hardware step 12 (grant kept or reset); the 10.13 launch on the 2011 iMac | **No (15)** |
+| **M7** (optional, about 2 sessions, 400 to 600 LOC, **only if the M1 numbers fail the §4.4 gate**) | Direct `VTCompressionSession` with 420v zero-copy from SCK; its own D15 report (site 6). | `mirrorwire-macos/src/vt.rs`, `media/encode` backend enum | Hardware latency comparison A vs B | **No (15)** |
 
-Dependencies: M1 before everything; M2 and M3 are independent of each other after M1; M4 after
-M1 to M3; M5 anytime after M1 numbers. **Protocol stays 14 for M1 to M5.** A wire change would
-be needed only for scroll, right button, arbitrary keys, or a presenter-to-viewer message about
-display bounds; none is planned. If one is wanted: bump to 15, update `protocol.md`, and say so
-loudly in the commit.
+Dependencies: M1 before everything; M2 after M1; **M3 after M2** (it extends the same input
+path, and its Linux/viewer parts do not need a Mac, so those commits can be done first if the
+iMac is not available); M4 after M1 (independent of M2/M3); M5 after M2 (pressure) and M1
+(cursor); M6 after M1 to M5 (signing step may be built earlier since it only needs the
+secrets); M7 anytime after M1 numbers. Rough total: **9 to 12 sessions** plus hardware rounds
+(the earlier estimate of 6 to 8 grew by the protocol 15 milestone and window capture).
 
-## 12. Proposed D27 (not decided)
+**Protocol: 14 until M3, then 15.** Everything in M3 is breaking by design (D6): presenter,
+desktop viewer and Android APK must be rebuilt and installed together; an older peer gets the
+existing "update both devices" rejection.
 
-**Draft decision-table row (do not paste into decisions.md until the owner accepts or edits):**
+## 12. D27 (DECIDED 2026-12-03)
 
-| D27 | **macOS presenter, minimum macOS 12.3, mirror only (owner start 2026-12-03; DRAFT, not decided).** The macOS presenter captures with ScreenCaptureKit (macOS 12.3+) and has **no older capture path** (no CGDisplayStream, nothing for macOS < 12.3). Macs below 12.3, including the 2011 iMac on 10.13, are viewers only; the DMG keeps its D9 minima and a runtime check disables the Presenter button with a message. The macOS presenter is **mirror-only**: macOS has no public API to create a virtual display (Apple DTS, Aug 2026), so **Extend exists on macOS only if Apple ships a public API**; private APIs (CGVirtualDisplay) are never used. Capture needs the user's Screen Recording permission; pen and remote keys need the user's Accessibility permission, asked only when first used. These are OS permissions the user grants, not elevated privileges, and this **amends D1 / AGENTS.md section 1.1 for macOS** (the portal/PipeWire wording is Linux). Encode is H.264 through FFmpeg's `h264_videotoolbox` first (D7, D8); direct VideoToolbox only if measured necessary. Pen pressure only if a public API proves real; otherwise pointer-only. | The owner wants the Mac as a presenter too, and the oldest Mac stays useful as a viewer. ScreenCaptureKit is Apple's supported capture API and is only on 12.3+; supporting older macOS would need a second capture stack (too complex, owner's call). Extend has no public API, so promising it would mean a private API. |
+The draft became **D27** in [decisions.md](decisions.md) (table row plus decision-log entry
+dated 2026-12-03); that text is the authority, this plan is not. D27 amends D1 (and AGENTS.md
+section 1.1) for macOS and records the D9 signing trial as **pending, ad-hoc unchanged**.
+Summary of what it fixes: minimum 12.3, no older capture path; mirror only; display and window
+capture with a picker; Screen Recording and (on first pen/key use) Accessibility as user-granted
+OS permissions; protocol 15 for scroll, right/middle button and arbitrary keys on Linux and
+macOS; `h264_videotoolbox` first; Krita pressure spike; self-signed certificate trial.
 
-**Draft decision-log paragraph:**
+## 13. Owner questions: all answered (2026-12-03)
 
-- **2026-12-03 (D27 draft, macOS presenter):** owner (Thomas, t370u): start a macOS presenter
-  with **minimum macOS 12.3**; **do not support older macOS for the presenter** (no
-  CGDisplayStream path); the 2011 iMac on 10.13 stays a viewer. Test machine: iMac 2017
-  (i5, Radeon Pro 575, Ventura 13.7.8). Plan in
-  [macos-presenter-plan.md](macos-presenter-plan.md). Findings that shape the draft:
-  Apple's documentation offers no way to create a virtual display (DTS: "No, not a public
-  one"), so **mirror only**; ScreenCaptureKit has no cursor metadata, so the cursor reaches the
-  viewer by polling the system cursor and `NSCursor.currentSystem` (deprecated in macOS 27);
-  Accessibility is needed for `CGEvent` input; macOS 15 adds Local Network permission covering
-  advertising and UDP sends; ad-hoc signing means grants may reset after each update. Alternatives
-  considered and rejected: a CGDisplayStream path for 10.15 to 12.2 (second capture stack);
-  a private-API virtual display (D20, stability, owner's no-private-API rule); a DriverKit
-  display (needs Apple-granted entitlement and signing identity, D9); a separate presenter
-  binary or a raised DMG minimum (drops the 2011 iMac viewer; only the helper executable stays
-  as a fallback if weak linking fails); direct VideoToolbox first (more `unsafe`, more code, no
-  evidence yet that FFmpeg's path is too slow). **Not decided: this entry is a draft.**
+| Q | Answer (Thomas) | Where it landed |
+|---|---|---|
+| Q1 D1 / AGENTS.md 1.1 wording | **(a):** Screen Recording and Accessibility are user-granted OS permissions, not elevated privileges; Accessibility only when pen/keys is first used. | D1 amendment, AGENTS.md 1.1, D27; §3.3, §5.2 |
+| Q3 Scroll, right-click, arbitrary keys | **(b), now:** protocol 15 on **both** Linux and macOS (D6: no compatibility needed); its own milestone with its own session and tests. | M3 (§11), §5.1, D27 |
+| Q4 Pressure spike | **(a):** Krita test after M2; M3 spike stays but is ordered after M2 (now M5, after protocol 15). | M5, §5.4 |
+| Q5 Window capture in v1 | **(b):** yes, `SCContentFilter` for a window plus a window/display picker in the presenter UI. | M4, §3.2, §8.1 |
+| Q7 Stable signing | **Try it:** a self-signed certificate as a CI secret for a stable TCC identity; a test is enough. | §9.3 (procedure), M6, D9 trial note |
 
-## 13. Questions only the owner can answer
+**Open item for Thomas (the only one):** create the self-signed code-signing certificate and
+the three GitHub secrets following **§9.3.1** (instructions only; never paste a key, `.p12` or
+password anywhere; the agent never asks for them). Needed before M6's signing step; M1 to M5 do
+not wait for it.
 
-(Also copied to HANDOFF.md as `NEED_MANAGER`.)
-
-- **Q1: D1 / AGENTS.md section 1.1 wording for macOS.** Options: (a) accept the D27 amendment:
-  Screen Recording (needed) and Accessibility (only when pen/keys is first used) are user-granted
-  OS permissions, not elevated privileges; (b) no input on macOS (Screen Recording only,
-  display-only presenter), no Accessibility ever. Recommendation: (a).
-- **Q3: Scroll, right-click and arbitrary keys for remote input.** Not in the protocol today
-  (Linux has none either). Options: (a) leave out (v1 = what Linux does); (b) bump to protocol 15
-  and add them on both platforms later. Recommendation: (a) for v1.
-- **Q4: Pressure spike (M3).** Options: (a) do the time-boxed Krita spike; (b) skip pressure on
-  macOS for good. Recommendation: (a), only after M2 works.
-- **Q5: Window capture in v1.** Options: (a) display only; (b) display + window picker.
-  Recommendation: (a).
-- **Q7: Stable signing identity so grants survive updates.** Options: (a) accept re-granting
-  after each update (D9 as is); (b) a self-signed certificate held as a GitHub secret (needs
-  owner approval, AGENTS.md section 5; effect on TCC unverified). Recommendation: (a) for v1,
-  revisit with a measured test.
-- (Decided inside the plan, recorded here, change if you disagree: new crate `mirrorwire-macos`
-  instead of a module in `mirrorwire-media`; weak link first, helper executable only as a
-  fallback.)
+Decided inside the plan (unchanged, change if you disagree): new crate `mirrorwire-macos`
+instead of a module in `mirrorwire-media`; weak link first, helper executable only as a
+fallback.
