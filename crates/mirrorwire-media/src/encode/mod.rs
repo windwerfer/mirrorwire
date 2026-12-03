@@ -68,23 +68,42 @@ fn no_encoder_message(failures: &[(EncoderBackend, String)]) -> String {
     msg
 }
 
+/// The backends `Encoder::new` tries, in order.
+///
+/// On macOS `Auto` is VideoToolbox, then (when built in) the pure-Rust FilmCraft encoder: the
+/// static LGPL FFmpeg of the macOS release has no libx264, so listing X264 there could only
+/// ever fail (plan section 4.4). VideoToolbox itself retries with Apple's software encoder.
+/// Elsewhere `Auto` is VAAPI, then libx264. An explicit choice is tried alone.
+fn backend_order(
+    wanted: EncoderBackend,
+    macos: bool,
+    filmcraft_built: bool,
+) -> Vec<EncoderBackend> {
+    match wanted {
+        EncoderBackend::Auto if macos => {
+            let mut v = vec![EncoderBackend::VideoToolbox];
+            if filmcraft_built {
+                v.push(EncoderBackend::Filmcraft);
+            }
+            v
+        }
+        EncoderBackend::Auto => vec![EncoderBackend::Vaapi, EncoderBackend::X264],
+        other => vec![other],
+    }
+}
+
 impl Encoder {
     pub fn new(config: EncoderConfig) -> Result<Self> {
         if config.width == 0 || config.height == 0 {
             bail!("encoder size is not resolved yet");
         }
-        let order: &[EncoderBackend] = match config.backend {
-            EncoderBackend::Auto if cfg!(target_os = "macos") => {
-                &[EncoderBackend::VideoToolbox, EncoderBackend::X264]
-            }
-            EncoderBackend::Auto => &[EncoderBackend::Vaapi, EncoderBackend::X264],
-            EncoderBackend::Vaapi => &[EncoderBackend::Vaapi],
-            EncoderBackend::X264 => &[EncoderBackend::X264],
-            EncoderBackend::VideoToolbox => &[EncoderBackend::VideoToolbox],
-            EncoderBackend::Filmcraft => &[EncoderBackend::Filmcraft],
-        };
+        let order = backend_order(
+            config.backend,
+            cfg!(target_os = "macos"),
+            EncoderBackend::Filmcraft.compiled_in(),
+        );
         let mut failures: Vec<(EncoderBackend, String)> = Vec::new();
-        for &backend in order {
+        for &backend in &order {
             match Self::open(&config, backend) {
                 Ok(enc) => return Ok(enc),
                 Err(e) => {
@@ -236,6 +255,30 @@ impl Encoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_on_macos_never_lists_x264_and_ends_with_filmcraft_when_built() {
+        use EncoderBackend::*;
+        assert_eq!(
+            backend_order(Auto, true, true),
+            vec![VideoToolbox, Filmcraft]
+        );
+        assert_eq!(backend_order(Auto, true, false), vec![VideoToolbox]);
+        for built in [true, false] {
+            assert!(!backend_order(Auto, true, built).contains(&X264));
+        }
+    }
+
+    #[test]
+    fn auto_elsewhere_and_explicit_choices_are_unchanged() {
+        use EncoderBackend::*;
+        assert_eq!(backend_order(Auto, false, true), vec![Vaapi, X264]);
+        assert_eq!(backend_order(Auto, false, false), vec![Vaapi, X264]);
+        for b in [Vaapi, X264, VideoToolbox, Filmcraft] {
+            assert_eq!(backend_order(b, true, true), vec![b]);
+            assert_eq!(backend_order(b, false, false), vec![b]);
+        }
+    }
 
     #[test]
     fn parse_size_accepts_x_and_times() {

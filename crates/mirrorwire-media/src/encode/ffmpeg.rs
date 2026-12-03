@@ -165,6 +165,22 @@ impl FfmpegEncoder {
     /// only offer the low-power one (`EncSliceLP`, e.g. Intel iHD on UHD 620 without the
     /// non-free driver) reject CBR/VBR there, so it is retried with `low_power=1`.
     pub fn open(config: &EncoderConfig, backend: EncoderBackend) -> Result<Self> {
+        if backend == EncoderBackend::VideoToolbox {
+            // Hardware first (`allow_sw=0`); if no hardware encoder opens, Apple's own software
+            // H.264 encoder (`allow_sw=1`). The static LGPL FFmpeg has no libx264 on macOS.
+            return match Self::open_with(config, backend, false) {
+                Ok(e) => Ok(e),
+                Err(first) => {
+                    tracing::info!(
+                        "h264_videotoolbox hardware encoder failed ({first:#}); retrying with the \
+                         software encoder allowed"
+                    );
+                    Self::open_with(config, backend, true).map_err(|second| {
+                        anyhow!("hardware: {first:#}; with software allowed: {second:#}")
+                    })
+                }
+            };
+        }
         if backend != EncoderBackend::Vaapi {
             return Self::open_with(config, backend, false);
         }
@@ -183,6 +199,8 @@ impl FfmpegEncoder {
         }
     }
 
+    /// `low_power`: VAAPI's low-power entrypoint; for VideoToolbox it means "software encoder
+    /// allowed" (`allow_sw=1`). Ignored by libx264.
     fn open_with(config: &EncoderConfig, backend: EncoderBackend, low_power: bool) -> Result<Self> {
         let (codec_name, sw_format) = match backend {
             EncoderBackend::Vaapi => ("h264_vaapi", Pixel::NV12),
@@ -272,7 +290,7 @@ impl FfmpegEncoder {
             EncoderBackend::VideoToolbox => {
                 enc.set_format(sw_format);
                 opts.set("realtime", "1");
-                opts.set("allow_sw", "0");
+                opts.set("allow_sw", if low_power { "1" } else { "0" });
                 opts.set("prio_speed", "1");
                 opts.set("profile", "high");
                 if matches!(rc, RateControl::Cqp) {
