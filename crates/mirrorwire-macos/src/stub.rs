@@ -2,6 +2,7 @@
 //! without `cfg` at every site. Nothing here captures anything.
 
 use crate::gate::PresentGate;
+use crate::trust::ProblemSink;
 use anyhow::{bail, Result};
 use mirrorwire_media::frame::RawFrame;
 use mirrorwire_media::source::{CursorCapture, FrameSource};
@@ -20,6 +21,8 @@ pub struct ScreenOptions {
     pub max_size: Option<(u32, u32)>,
     /// Raised to abandon a start that waits for the user.
     pub cancel: Arc<AtomicBool>,
+    /// Told about the Accessibility problem of pen/key input (macOS only; unused here).
+    pub input_problem: ProblemSink,
 }
 
 pub struct ScreenSource;

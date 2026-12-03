@@ -221,7 +221,7 @@ fn open_source(
             }
         }
         #[cfg(target_os = "macos")]
-        SourceKind::Portal => open_screen(fps, cursor, controls)?,
+        SourceKind::Portal => open_screen(fps, cursor, controls, ctl)?,
         #[cfg(not(target_os = "macos"))]
         SourceKind::Portal => {
             let ctl_status = ctl.clone();
@@ -243,8 +243,11 @@ fn open_source(
         }
     };
     let mut c = ctl.lock_ok();
-    // The test pattern has no input to ask for; never reopen it for the pen.
-    c.asked_input = with_input || matches!(args.source, SourceKind::Test);
+    // The test pattern has no input to ask for; never reopen it for the pen. On macOS input is
+    // not part of the capture (Accessibility is asked for by the input thread on first use),
+    // so the capture is never reopened for it either.
+    c.asked_input =
+        with_input || matches!(args.source, SourceKind::Test) || cfg!(target_os = "macos");
     c.asked_cursor = cursor;
     c.asked_mode = mode;
     c.asked_fps = fps;
@@ -323,6 +326,7 @@ fn open_screen(
     fps: u32,
     cursor: CursorCapture,
     controls: &Controls,
+    ctl: &Arc<Mutex<CaptureCtl>>,
 ) -> Result<Box<dyn FrameSource>> {
     Ok(Box::new(mirrorwire_macos::ScreenSource::open(
         mirrorwire_macos::ScreenOptions {
@@ -330,6 +334,10 @@ fn open_screen(
             cursor,
             max_size: None,
             cancel: controls.stop.clone(),
+            input_problem: {
+                let ctl = ctl.clone();
+                Arc::new(move |line| ctl.lock_ok().input_problem = line)
+            },
         },
     )?))
 }
@@ -519,6 +527,12 @@ impl RemoteRoute {
                         RemoteInput::PenMode(on) => {
                             if on {
                                 request_input(&ctl, &controls);
+                                // macOS: the first pen use asks for Accessibility at once, not
+                                // at the first stroke (the input thread decides).
+                                #[cfg(target_os = "macos")]
+                                if let Some(dest) = t.lock_ok().clone() {
+                                    let _ = dest.try_send(input);
+                                }
                             }
                             continue;
                         }

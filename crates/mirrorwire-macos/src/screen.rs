@@ -8,6 +8,7 @@
 use crate::access::{access_from, no_frames_message, SckFailure, ScreenAccess};
 use crate::gate::{gate_for, MacVersion, PresentGate};
 use crate::sys::{Capture, Info, Params, Shared};
+use crate::trust::ProblemSink;
 use anyhow::{anyhow, bail, Result};
 use crossbeam_channel::{bounded, Receiver, RecvTimeoutError};
 use mirrorwire_media::frame::RawFrame;
@@ -53,6 +54,9 @@ pub struct ScreenOptions {
     pub max_size: Option<(u32, u32)>,
     /// Raised to abandon a start that waits.
     pub cancel: Arc<AtomicBool>,
+    /// Told about the Accessibility problem of pen/key input: `Some(text)` to show in the
+    /// window, `None` to clear it.
+    pub input_problem: ProblemSink,
 }
 
 pub struct ScreenSource {
@@ -66,6 +70,9 @@ pub struct ScreenSource {
     seq: u64,
     reported_stop: bool,
     first_frame_seen: bool,
+    /// Pen and remote-key input for this display (`FrameSource::remote_input`).
+    input: Option<tokio::sync::mpsc::Sender<mirrorwire_proto::control::RemoteInput>>,
+    input_note: Option<String>,
 }
 
 fn thread_main(
@@ -161,6 +168,8 @@ impl ScreenSource {
             seq: 0,
             reported_stop: false,
             first_frame_seen: false,
+            input: None,
+            input_note: None,
         };
         let reply = crate::wait::wait_reply(
             &ready_rx,
@@ -172,6 +181,14 @@ impl ScreenSource {
             Ok(Ok((info, srgb))) => {
                 this.info = info;
                 this.srgb = srgb;
+                // The input thread asks for no permission until the first pen/key input.
+                match crate::input::spawn(info.display_id, options.input_problem.clone()) {
+                    Ok(tx) => this.input = Some(tx),
+                    Err(e) => {
+                        tracing::warn!("input thread: {e}");
+                        this.input_note = Some(format!("pen and remote keys unavailable: {e}"));
+                    }
+                }
                 tracing::info!(
                     "ScreenCaptureKit display {}: {}x{} -> {}x{} BGRA, cursor {}, sRGB {}",
                     info.display_id,
@@ -289,6 +306,16 @@ impl FrameSource for ScreenSource {
                 format!(" - {}", no_frames_message(FIRST_FRAME_TIMEOUT.as_secs()))
             }
         )
+    }
+
+    fn remote_input(
+        &self,
+    ) -> Option<tokio::sync::mpsc::Sender<mirrorwire_proto::control::RemoteInput>> {
+        self.input.clone()
+    }
+
+    fn input_note(&self) -> Option<String> {
+        self.input_note.clone()
     }
 
     fn cursor_capture(&self) -> CursorCapture {

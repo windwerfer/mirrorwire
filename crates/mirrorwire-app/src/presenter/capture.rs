@@ -23,6 +23,8 @@ pub struct CaptureCtl {
     pub(super) cursor_note: Option<String>,
     /// State of the presenter remote (keyboard permission), for the window.
     pub(super) remote_note: Option<String>,
+    /// Pen/key input is being dropped and why (macOS: Accessibility permission missing).
+    pub(super) input_problem: Option<String>,
     /// The desktop's pen/touch permission dialog is open: the capture is being reopened with
     /// input, or the separate remote session is asking.
     pub(super) remote_asking: bool,
@@ -60,6 +62,7 @@ impl CaptureCtl {
             active_cursor: CursorCapture::Embedded,
             cursor_note: None,
             remote_note: None,
+            input_problem: None,
             remote_asking: false,
             want_input: false,
             asked_input: false,
@@ -103,6 +106,7 @@ impl CaptureCtl {
             cursor_mode: self.active_cursor.mode(),
             cursor_note: self.cursor_note.clone(),
             remote_note: self.remote_note.clone(),
+            input_problem: self.input_problem.clone(),
             remote_asking: self.remote_asking,
             #[cfg(target_os = "linux")]
             pen_pressure: self.pen_pressure,
@@ -126,6 +130,8 @@ pub struct CaptureStatus {
     pub cursor_mode: CursorMode,
     pub cursor_note: Option<String>,
     pub remote_note: Option<String>,
+    /// Pen/key input is dropped and why (shown as a warning).
+    pub input_problem: Option<String>,
     /// The desktop is asking right now whether the viewer's pen may control the pointer.
     pub remote_asking: bool,
     /// Pen input uses the virtual uinput pen with pressure (D26).

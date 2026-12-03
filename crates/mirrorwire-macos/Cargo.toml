@@ -14,6 +14,9 @@ anyhow.workspace = true
 crossbeam-channel.workspace = true
 tracing.workspace = true
 mirrorwire-proto = { path = "../mirrorwire-proto" }
+# Only the `Sender` type of the `FrameSource::remote_input` channel, and `blocking_recv` on the
+# input thread (already a dependency of mirrorwire-media).
+tokio = { workspace = true, features = ["sync"] }
 # media needs one encoder backend to compile; FilmCraft (pure Rust) is also the last fallback on macOS.
 mirrorwire-media = { path = "../mirrorwire-media", default-features = false, features = ["filmcraft"] }
 
@@ -25,8 +28,10 @@ objc2 = "0.6"
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSProcessInfo"] }
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDirectDisplay", "CGWindow"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
+# Accessibility trust check (AXIsProcessTrusted*), ApplicationServices exists on every supported macOS.
+objc2-application-services = { version = "0.3", default-features = false, features = ["std", "HIServices", "AXUIElement"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDirectDisplay", "CGWindow", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMSampleBuffer", "objc2-core-video"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
 objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCStream", "SCShareableContent", "SCError", "bitflags", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }

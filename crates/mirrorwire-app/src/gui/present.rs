@@ -183,6 +183,9 @@ impl MirrorApp {
                             if let Some(note) = &cap.cursor_note {
                                 ui.colored_label(egui::Color32::from_rgb(230, 160, 40), note);
                             }
+                            if let Some(problem) = &cap.input_problem {
+                                ui.colored_label(egui::Color32::from_rgb(230, 160, 40), problem);
+                            }
                             if let Some(note) = &cap.remote_note {
                                 ui.weak(note);
                             }

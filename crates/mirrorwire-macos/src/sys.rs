@@ -436,3 +436,28 @@ fn native_pixels(display_id: u32, display: &SCDisplay) -> (u32, u32) {
     let (pw, ph) = unsafe { (display.width(), display.height()) };
     pixels_from_points((pw.max(0) as f64, ph.max(0) as f64), 1.0)
 }
+
+// (4) ---------------------------------------------------------------------------------------
+// Accessibility trust (M2). The `CGEvent` creation and posting calls the input thread uses are
+// safe functions in `objc2-core-graphics`; only these two ApplicationServices calls are not.
+
+/// Whether this process may post input events (Accessibility). Never prompts.
+pub(crate) fn accessibility_trusted() -> bool {
+    // SAFETY: `AXIsProcessTrusted` takes no arguments and has no preconditions; it returns a
+    // bool.
+    unsafe { objc2_application_services::AXIsProcessTrusted() }
+}
+
+/// Show the system's Accessibility prompt (it also adds MirrorWire to the Accessibility list).
+/// Returns the trust state at the time of the call; the prompt itself is asynchronous.
+pub(crate) fn prompt_accessibility() -> bool {
+    use objc2_application_services::{kAXTrustedCheckOptionPrompt, AXIsProcessTrustedWithOptions};
+    use objc2_core_foundation::{CFBoolean, CFDictionary, CFString};
+    // SAFETY: `kAXTrustedCheckOptionPrompt` is a constant CFString that ApplicationServices
+    // exports for the life of the process; reading the extern static copies a reference.
+    let key: &CFString = unsafe { kAXTrustedCheckOptionPrompt };
+    let options = CFDictionary::<CFString, CFBoolean>::from_slices(&[key], &[CFBoolean::new(true)]);
+    // SAFETY: the options dictionary has exactly the documented shape (CFString key, CFBoolean
+    // value) and lives for the call.
+    unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) }
+}
