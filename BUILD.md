@@ -300,8 +300,8 @@ app starts as a viewer and the Presenter button says so.
   ask again.
 - **Mirror only:** Extend is disabled (there is no public API for a virtual display).
 - **Picture size:** ScreenCaptureKit scales the display to at most 2560x1440 (same aspect), so
-  a 5K iMac does not copy 59 MB per frame. No cursor in the picture unless Cursor is set to
-  embedded (a separate cursor comes in a later milestone). No window capture yet.
+  a 5K iMac does not copy 59 MB per frame. The cursor is drawn into the video by default on macOS
+  (`--cursor embedded`; a separate cursor comes in a later milestone). No window capture yet.
 - **Pen and remote keys (Accessibility permission):** when a viewer switches **Pen** on (or taps
   a remote key), MirrorWire asks for the **Accessibility** permission, never at startup. Switch
   MirrorWire on in System Settings > Privacy & Security > Accessibility; if input still does not

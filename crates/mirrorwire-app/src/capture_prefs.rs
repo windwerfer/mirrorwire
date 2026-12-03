@@ -180,11 +180,18 @@ pub struct CapturePrefs {
     pub extend_size: ExtendSize,
 }
 
+/// Default cursor mode. macOS has no separate cursor yet (M5), so it draws the cursor into the
+/// video by default, or the viewer would see none.
+#[cfg(target_os = "macos")]
+const DEFAULT_CURSOR: CursorPref = CursorPref::Embedded;
+#[cfg(not(target_os = "macos"))]
+const DEFAULT_CURSOR: CursorPref = CursorPref::Separate;
+
 impl Default for CapturePrefs {
     fn default() -> Self {
         Self {
             mode: CaptureMode::Mirror,
-            cursor: CursorPref::Separate,
+            cursor: DEFAULT_CURSOR,
             fps: FpsPref::Fixed(60),
             fec: FecMode::Auto,
             adaptive: true,
