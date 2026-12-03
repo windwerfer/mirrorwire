@@ -11,11 +11,22 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+crossbeam-channel.workspace = true
+tracing.workspace = true
 mirrorwire-proto = { path = "../mirrorwire-proto" }
 # media needs one encoder backend to compile; FilmCraft (pure Rust) is also the last fallback on macOS.
 mirrorwire-media = { path = "../mirrorwire-media", default-features = false, features = ["filmcraft"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# All bindings are MIT / Apache-2.0 / Zlib (deny.toml). Features are listed one by one: the
+# defaults pull in frameworks that do not exist on macOS 10.13 (UniformTypeIdentifiers needs
+# macOS 11) and a strong load command for one of them stops the whole app from launching.
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError", "NSArray", "NSProcessInfo"] }
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSProcessInfo"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDirectDisplay", "CGWindow"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMSampleBuffer", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
 objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCStream", "SCShareableContent", "SCError", "bitflags", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }

@@ -1,0 +1,130 @@
+//! Screen Recording permission (TCC) as the window explains it. The system calls live in
+//! `sys.rs`; this maps what they report to a state and a readable message (AGENTS.md 1.8: a
+//! failure must be visible in the GUI, with the next step named).
+
+/// What ScreenCaptureKit said when the stream or the content query failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SckFailure {
+    /// `SCStreamErrorUserDeclined`: the user (or the system) refused the capture.
+    UserDeclined,
+    /// Anything else; the text is the system's own description.
+    Other(String),
+}
+
+/// Where the Screen Recording permission stands for this process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScreenAccess {
+    /// Permitted and capturing works.
+    Granted,
+    /// Not granted yet. The system alert has been shown (once), or was shown earlier.
+    NotGranted,
+    /// Granted in System Settings, but this running process still cannot capture: macOS only
+    /// applies a new Screen Recording grant to a process started afterwards.
+    NeedsRestart,
+    /// Permission looks fine but the capture still failed; carries the system's text.
+    CaptureFailed(String),
+}
+
+/// Combine the (non-prompting) preflight answer with what the first capture attempt returned.
+///
+/// `preflight` is `CGPreflightScreenCaptureAccess()`; `failure` is the ScreenCaptureKit error
+/// of the content query or the stream start, if there was one.
+pub fn access_from(preflight: bool, failure: Option<SckFailure>) -> ScreenAccess {
+    match (preflight, failure) {
+        (false, _) => ScreenAccess::NotGranted,
+        (true, None) => ScreenAccess::Granted,
+        (true, Some(SckFailure::UserDeclined)) => ScreenAccess::NeedsRestart,
+        (true, Some(SckFailure::Other(text))) => ScreenAccess::CaptureFailed(text),
+    }
+}
+
+impl ScreenAccess {
+    /// Text for the presenter window; `None` when all is well.
+    pub fn message(&self) -> Option<String> {
+        match self {
+            ScreenAccess::Granted => None,
+            ScreenAccess::NotGranted => Some(
+                "MirrorWire needs Screen Recording permission. Open System Settings > Privacy & \
+                 Security > Screen Recording, switch MirrorWire on, then quit and reopen \
+                 MirrorWire."
+                    .to_string(),
+            ),
+            ScreenAccess::NeedsRestart => Some(
+                "Screen Recording is switched on for MirrorWire, but macOS only applies it to \
+                 an app that starts afterwards. Quit and reopen MirrorWire, then press \
+                 Presenter again. If it still fails, switch MirrorWire off and on again in \
+                 System Settings > Privacy & Security > Screen Recording."
+                    .to_string(),
+            ),
+            ScreenAccess::CaptureFailed(text) => Some(format!(
+                "The screen capture could not start: {text}. Screen Recording permission \
+                 looks granted; check System Settings > Privacy & Security > Screen Recording, \
+                 then quit and reopen MirrorWire."
+            )),
+        }
+    }
+
+    pub fn is_granted(&self) -> bool {
+        *self == ScreenAccess::Granted
+    }
+}
+
+/// A wait for the first captured frame that ran out: say why that is probably the case.
+pub fn no_frames_message(seconds: u64) -> String {
+    format!(
+        "No screen picture arrived within {seconds} s. Check System Settings > Privacy & \
+         Security > Screen Recording (MirrorWire must be on; then quit and reopen MirrorWire), \
+         and that the display is awake."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_preflight_means_not_granted_whatever_the_stream_said() {
+        assert_eq!(access_from(false, None), ScreenAccess::NotGranted);
+        assert_eq!(
+            access_from(false, Some(SckFailure::UserDeclined)),
+            ScreenAccess::NotGranted
+        );
+        assert_eq!(
+            access_from(false, Some(SckFailure::Other("x".into()))),
+            ScreenAccess::NotGranted
+        );
+    }
+
+    #[test]
+    fn granted_and_declined_after_the_grant_needs_a_restart() {
+        assert_eq!(access_from(true, None), ScreenAccess::Granted);
+        assert_eq!(
+            access_from(true, Some(SckFailure::UserDeclined)),
+            ScreenAccess::NeedsRestart
+        );
+        assert_eq!(
+            access_from(true, Some(SckFailure::Other("boom".into()))),
+            ScreenAccess::CaptureFailed("boom".into())
+        );
+    }
+
+    #[test]
+    fn every_problem_state_has_a_message_that_names_the_next_step() {
+        assert_eq!(ScreenAccess::Granted.message(), None);
+        let not = ScreenAccess::NotGranted.message().unwrap_or_default();
+        assert!(
+            not.contains("Screen Recording") && not.contains("quit and reopen"),
+            "{not}"
+        );
+        let restart = ScreenAccess::NeedsRestart.message().unwrap_or_default();
+        assert!(restart.contains("Quit and reopen"), "{restart}");
+        let failed = ScreenAccess::CaptureFailed("stream broke".into())
+            .message()
+            .unwrap_or_default();
+        assert!(
+            failed.contains("stream broke") && failed.contains("System Settings"),
+            "{failed}"
+        );
+        assert!(no_frames_message(5).contains("5 s"));
+    }
+}
