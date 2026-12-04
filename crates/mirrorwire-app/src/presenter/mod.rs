@@ -344,15 +344,16 @@ fn open_screen(
     )?))
 }
 
-/// Windows.Graphics.Capture monitor capture (Windows 10 2004+, D28). Pen and remote keys are not
-/// part of it yet (W2): the capture is never reopened for them. Failures come back as readable
-/// errors that the window shows (AGENTS.md 1.8).
+/// Windows.Graphics.Capture monitor capture (Windows 10 2004+, D28). Pen and remote keys are
+/// injected by the source's own input thread with `SendInput` (W2), so the capture is never
+/// reopened for them. Failures, and blocked input, come back as readable lines that the window
+/// shows (AGENTS.md 1.8).
 #[cfg(windows)]
 fn open_screen(
     _fps: u32,
     cursor: CursorCapture,
     _controls: &Controls,
-    _ctl: &Arc<Mutex<CaptureCtl>>,
+    ctl: &Arc<Mutex<CaptureCtl>>,
 ) -> Result<Box<dyn FrameSource>> {
     if let Some(why) = mirrorwire_windows::present_gate().message() {
         bail!("{why}");
@@ -361,6 +362,10 @@ fn open_screen(
         mirrorwire_windows::ScreenOptions {
             cursor,
             monitor: None,
+            input_problem: {
+                let ctl = ctl.clone();
+                Arc::new(move |line| ctl.lock_ok().input_problem = line)
+            },
         },
     )?))
 }
@@ -554,12 +559,13 @@ impl RemoteRoute {
                         RemoteInput::PenMode(on) => {
                             if on {
                                 request_input(&ctl, &controls);
-                                // macOS: the first pen use asks for Accessibility at once, not
-                                // at the first stroke (the input thread decides).
-                                #[cfg(target_os = "macos")]
-                                if let Some(dest) = t.lock_ok().clone() {
-                                    let _ = dest.try_send(input);
-                                }
+                            }
+                            // macOS: the first pen use asks for Accessibility at once, not at
+                            // the first stroke. Windows: switching the pen off releases a held
+                            // button. Either way the input thread decides.
+                            #[cfg(any(target_os = "macos", windows))]
+                            if let Some(dest) = t.lock_ok().clone() {
+                                let _ = dest.try_send(input);
                             }
                             continue;
                         }
