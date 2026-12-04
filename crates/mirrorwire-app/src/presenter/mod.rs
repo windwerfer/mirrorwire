@@ -338,6 +338,7 @@ fn open_screen(
                 let ctl = ctl.clone();
                 Arc::new(move |line| ctl.lock_ok().input_problem = line)
             },
+            log_path: crate::applog::default_log_file().display().to_string(),
         },
     )?))
 }

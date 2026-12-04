@@ -7,6 +7,7 @@
 
 use crate::access::{access_from, no_frames_message, SckFailure, ScreenAccess};
 use crate::gate::{gate_for, MacVersion, PresentGate};
+use crate::start_plan::{next_attempt, Attempt};
 use crate::sys::{Capture, Info, Params, Shared};
 use crate::trust::ProblemSink;
 use anyhow::{anyhow, bail, Result};
@@ -57,6 +58,8 @@ pub struct ScreenOptions {
     /// Told about the Accessibility problem of pen/key input: `Some(text)` to show in the
     /// window, `None` to clear it.
     pub input_problem: ProblemSink,
+    /// Path of the log file; named in the window when the capture cannot start.
+    pub log_path: String,
 }
 
 pub struct ScreenSource {
@@ -82,29 +85,38 @@ fn thread_main(
     ready: Sender<Result<(Info, bool), (SckFailure, String)>>,
     stop: std::sync::mpsc::Receiver<()>,
 ) {
-    // The first try asks for sRGB output; if the system refuses that for a reason other than
-    // the permission, retry once with its default colour space.
-    let mut first = Capture::start(&params, shared.clone(), &cancel);
-    let mut srgb = params.srgb;
+    // Attempt 1 is the normal picture. One retry on failure (never after the permission
+    // answer): conservative settings for -3802, else the same size without sRGB. The failed
+    // stream was stopped inside `Capture::start`, so never two streams run.
+    let mut attempt = Attempt::Standard;
+    let mut first = Capture::start(&params, attempt, shared.clone(), &cancel);
+    let mut srgb = true;
     if let Err(e) = &first {
-        if params.srgb && e.failure != SckFailure::UserDeclined {
+        if let Some(next) = next_attempt(attempt, e.code) {
             tracing::warn!(
-                "capture with sRGB output failed ({}); retrying without",
-                e.text
+                "capture attempt \"{}\" failed ({}); retrying once with attempt \"{}\"",
+                attempt.name(),
+                e.text,
+                next.name()
             );
-            let plain = Params {
-                srgb: false,
-                ..params
-            };
-            first = Capture::start(&plain, shared.clone(), &cancel);
+            attempt = next;
+            first = Capture::start(&params, attempt, shared.clone(), &cancel);
             srgb = false;
         }
     }
     match first {
         Err(e) => {
+            tracing::warn!(
+                "capture gave up after attempt \"{}\": {}",
+                attempt.name(),
+                e.detail
+            );
             let _ = ready.send(Err((e.failure, e.text)));
         }
         Ok(capture) => {
+            if attempt != Attempt::Standard {
+                tracing::warn!("capture runs with attempt \"{}\" settings", attempt.name());
+            }
             let _ = ready.send(Ok((capture.info, srgb)));
             // Park until the owner drops its sender (or sends), then stop on this thread.
             let _ = stop.recv();
@@ -131,7 +143,6 @@ impl ScreenSource {
             fps: options.fps,
             shows_cursor,
             cap: options.max_size,
-            srgb: true,
         };
         let (frame_tx, frames) = bounded(2);
         let shared = Arc::new(Shared {
@@ -157,6 +168,7 @@ impl ScreenSource {
             info: Info {
                 display_id: 0,
                 native: (0, 0),
+                points: (0, 0),
                 out: (0, 0),
             },
             srgb: false,
@@ -203,12 +215,18 @@ impl ScreenSource {
             }
             Ok(Err((failure, text))) => {
                 let access = access_from(CGPreflightScreenCaptureAccess(), Some(failure));
-                tracing::warn!("ScreenCaptureKit start failed: {text}");
+                tracing::warn!(
+                    "ScreenCaptureKit start failed (Screen Recording preflight: {}): {text}",
+                    CGPreflightScreenCaptureAccess()
+                );
                 // Dropping `this` stops the thread.
                 drop(this);
-                Err(anyhow!(access.message().unwrap_or_else(|| format!(
-                    "the screen capture could not start: {text}"
-                ))))
+                Err(anyhow!(access
+                    .message_with_log(&options.log_path)
+                    .unwrap_or_else(|| format!(
+                        "the screen capture could not start: {text}. Details are in the log: {}",
+                        options.log_path
+                    ))))
             }
             Err(crate::wait::WaitError::Cancelled) => {
                 drop(this);

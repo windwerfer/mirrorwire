@@ -41,6 +41,11 @@ pub fn access_from(preflight: bool, failure: Option<SckFailure>) -> ScreenAccess
 impl ScreenAccess {
     /// Text for the presenter window; `None` when all is well.
     pub fn message(&self) -> Option<String> {
+        self.message_with_log("~/Library/Logs/MirrorWire/mirrorwire.log")
+    }
+
+    /// As [`message`](Self::message), naming `log` as the file with the details.
+    pub fn message_with_log(&self, log: &str) -> Option<String> {
         match self {
             ScreenAccess::Granted => None,
             ScreenAccess::NotGranted => Some(
@@ -56,10 +61,11 @@ impl ScreenAccess {
                  System Settings > Privacy & Security > Screen Recording."
                     .to_string(),
             ),
+            // Preflight says the permission is granted, so do not blame it: show the real error.
             ScreenAccess::CaptureFailed(text) => Some(format!(
-                "The screen capture could not start: {text}. Screen Recording permission \
-                 looks granted; check System Settings > Privacy & Security > Screen Recording, \
-                 then quit and reopen MirrorWire."
+                "The screen capture could not start: {text}. macOS reports Screen Recording as \
+                 granted, so this is probably not a permission problem. Details are in the log: \
+                 {log}"
             )),
         }
     }
@@ -122,9 +128,14 @@ mod tests {
             .message()
             .unwrap_or_default();
         assert!(
-            failed.contains("stream broke") && failed.contains("System Settings"),
+            failed.contains("stream broke") && failed.contains("Details are in the log"),
             "{failed}"
         );
+        assert!(!failed.contains("quit and reopen"), "{failed}");
+        let with = ScreenAccess::CaptureFailed("x".into())
+            .message_with_log("/tmp/a.log")
+            .unwrap_or_default();
+        assert!(with.ends_with("/tmp/a.log"), "{with}");
         assert!(no_frames_message(5).contains("5 s"));
     }
 }

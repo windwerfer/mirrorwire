@@ -19,6 +19,7 @@ pub mod gate;
 pub mod input_map;
 pub mod mode;
 pub mod size;
+pub mod start_plan;
 pub mod trust;
 pub mod wait;
 

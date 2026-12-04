@@ -7,7 +7,8 @@
 //! No `unsafe impl Send/Sync` except the one-line `DisplayHandoff` (explained at its definition).
 
 use crate::access::SckFailure;
-use crate::size::{capture_size, copy_rows, frame_interval, pixels_from_points};
+use crate::size::{copy_rows, pixels_from_points};
+use crate::start_plan::{config_for, Attempt, StartConfig, PIXEL_FORMAT_BGRA};
 use crate::wait::{wait_reply, WaitError};
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
@@ -28,19 +29,20 @@ use objc2_core_video::{
     CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
     CVPixelBufferUnlockBaseAddress,
 };
-use objc2_foundation::{NSArray, NSError};
+use objc2_foundation::{NSArray, NSError, NSProcessInfo};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCShareableContent, SCStream, SCStreamConfiguration,
     SCStreamDelegate, SCStreamErrorCode, SCStreamOutput, SCStreamOutputType,
 };
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// `kCVPixelFormatType_32BGRA`.
-const PIXEL_FORMAT_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
+/// Streams that exist (built and not yet stopped/dropped) in this process. More than one means
+/// a stream leaked; logged on every start failure.
+static LIVE_STREAMS: AtomicUsize = AtomicUsize::new(0);
 /// Largest edge accepted from a delivered buffer (hostile or broken values are dropped).
 const MAX_EDGE: usize = 16384;
 
@@ -194,9 +196,6 @@ pub(crate) struct Params {
     pub fps: u32,
     pub shows_cursor: bool,
     pub cap: Option<(u32, u32)>,
-    /// Ask for sRGB output (a Mac display is Display P3 and would look over-saturated against
-    /// the sRGB/BT.601 labels). The caller retries without it if the start fails.
-    pub srgb: bool,
 }
 
 /// What the start found out.
@@ -204,6 +203,8 @@ pub(crate) struct Params {
 pub(crate) struct Info {
     pub display_id: u32,
     pub native: (u32, u32),
+    /// The display's size in points (what the filter covers).
+    pub points: (u32, u32),
     pub out: (u32, u32),
 }
 
@@ -211,7 +212,12 @@ pub(crate) struct Info {
 #[derive(Debug)]
 pub(crate) struct StepError {
     pub failure: SckFailure,
+    /// Short text for the window: description, domain and code.
     pub text: String,
+    /// The `NSError` code, when the failure came from the system.
+    pub code: Option<i64>,
+    /// Everything the `NSError` carried (domain, code, description, userInfo), for the log.
+    pub detail: String,
 }
 
 impl StepError {
@@ -219,18 +225,38 @@ impl StepError {
         let text = text.into();
         Self {
             failure: SckFailure::Other(text.clone()),
+            detail: text.clone(),
             text,
+            code: None,
         }
     }
 
     fn from_ns(error: &NSError) -> Self {
-        let text = format!("{} (code {})", error.localizedDescription(), error.code());
-        let failure = if error.code() == SCStreamErrorCode::UserDeclined.0 {
+        let code = error.code();
+        let text = format!(
+            "{} ({} code {})",
+            error.localizedDescription(),
+            error.domain(),
+            code
+        );
+        let detail = format!(
+            "domain={} code={} description={:?} userInfo={}",
+            error.domain(),
+            code,
+            error.localizedDescription().to_string(),
+            error.userInfo().description()
+        );
+        let failure = if code == SCStreamErrorCode::UserDeclined.0 {
             SckFailure::UserDeclined
         } else {
             SckFailure::Other(text.clone())
         };
-        Self { failure, text }
+        Self {
+            failure,
+            text,
+            code: i64::try_from(code).ok(),
+            detail,
+        }
     }
 }
 
@@ -298,10 +324,18 @@ fn main_display(cancel: &AtomicBool) -> Result<DisplayHandoff, StepError> {
         .map_err(|e| wait_error("the screen content query", e))?
 }
 
+impl Drop for Capture {
+    fn drop(&mut self) {
+        LIVE_STREAMS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 impl Capture {
-    /// Query the display, configure and start the stream. `shared` receives the frames.
+    /// Query the display, configure and start the stream with the settings of `attempt`.
+    /// `shared` receives the frames. A stream whose start failed is stopped before returning.
     pub(crate) fn start(
         params: &Params,
+        attempt: Attempt,
         shared: Arc<Shared>,
         cancel: &AtomicBool,
     ) -> Result<Capture, StepError> {
@@ -310,12 +344,22 @@ impl Capture {
             // SAFETY: plain getter on a valid display.
             unsafe { display.displayID() }
         };
-        let native = native_pixels(display_id, &display);
-        let out = capture_size(native, params.cap);
-        let config = configure(params, out);
-        if params.srgb {
-            set_srgb(&config);
-        }
+        let (native, points) = native_pixels(display_id, &display);
+        let cfg = config_for(attempt, native, params.cap, params.fps, params.shows_cursor);
+        let config = configure(&cfg);
+        tracing::info!(
+            "ScreenCaptureKit start, attempt \"{}\": macOS {}; display {} {}x{} points, \
+             {}x{} pixels; configuration {}; streams alive before this one: {}",
+            attempt.name(),
+            NSProcessInfo::processInfo().operatingSystemVersionString(),
+            display_id,
+            points.0,
+            points.1,
+            native.0,
+            native.1,
+            cfg.describe(),
+            LIVE_STREAMS.load(Ordering::Acquire)
+        );
         // SAFETY: `initWithDisplay:excludingWindows:` (macOS 12.3+) takes a valid display and an
         // array of windows (none excluded); both live for the call.
         let filter = unsafe {
@@ -340,19 +384,57 @@ impl Capture {
                 Some(ProtocolObject::from_ref(&*handler)),
             )
         };
+        LIVE_STREAMS.fetch_add(1, Ordering::AcqRel);
+        // From here on `Drop` balances the counter, and a failed start still stops the stream.
+        let capture = Capture {
+            stream,
+            _handler: handler,
+            _queue: queue,
+            info: Info {
+                display_id,
+                native,
+                points,
+                out: (cfg.width, cfg.height),
+            },
+        };
+        match capture.begin(cancel) {
+            Ok(()) => Ok(capture),
+            Err(e) => {
+                tracing::warn!(
+                    "ScreenCaptureKit start failed, attempt \"{}\": {}; configuration {}; \
+                     filter: display {} ({}x{} points, {}x{} pixels); macOS {}; streams alive \
+                     (including this one): {}",
+                    attempt.name(),
+                    e.detail,
+                    cfg.describe(),
+                    display_id,
+                    points.0,
+                    points.1,
+                    native.0,
+                    native.1,
+                    NSProcessInfo::processInfo().operatingSystemVersionString(),
+                    LIVE_STREAMS.load(Ordering::Acquire)
+                );
+                capture.stop();
+                Err(e)
+            }
+        }
+    }
+
+    /// Add the output and start the stream.
+    fn begin(&self, cancel: &AtomicBool) -> Result<(), StepError> {
         // SAFETY: the handler implements `SCStreamOutput` and the serial queue is a plain
         // dispatch queue; the callback only does thread-safe work (see `handle_sample`).
         let added = unsafe {
-            stream.addStreamOutput_type_sampleHandlerQueue_error(
-                ProtocolObject::from_ref(&*handler),
+            self.stream.addStreamOutput_type_sampleHandlerQueue_error(
+                ProtocolObject::from_ref(&*self._handler),
                 SCStreamOutputType::Screen,
-                Some(&queue),
+                Some(&self._queue),
             )
         };
         if let Err(e) = added {
             return Err(StepError::from_ns(&e));
         }
-
         let (tx, rx) = channel::<Option<StepError>>();
         let done = RcBlock::new(move |error: *mut NSError| {
             // SAFETY: null or valid for the duration of this call.
@@ -360,22 +442,12 @@ impl Capture {
             let _ = tx.send(failure);
         });
         // SAFETY: `done` outlives the call; it only touches its argument and a channel sender.
-        unsafe { stream.startCaptureWithCompletionHandler(Some(&done)) };
+        unsafe { self.stream.startCaptureWithCompletionHandler(Some(&done)) };
         match wait_reply(&rx, START_TIMEOUT, cancel, STEP) {
-            Ok(None) => {}
-            Ok(Some(e)) => return Err(e),
-            Err(e) => return Err(wait_error("the capture start", e)),
+            Ok(None) => Ok(()),
+            Ok(Some(e)) => Err(e),
+            Err(e) => Err(wait_error("the capture start", e)),
         }
-        Ok(Capture {
-            stream,
-            _handler: handler,
-            _queue: queue,
-            info: Info {
-                display_id,
-                native,
-                out,
-            },
-        })
     }
 
     /// Stop the stream and wait briefly for the system to confirm.
@@ -391,50 +463,53 @@ impl Capture {
     }
 }
 
-/// The stream configuration for `out` pixels. All setters exist since macOS 12.3, the first
-/// system that has the class.
-fn configure(params: &Params, out: (u32, u32)) -> Retained<SCStreamConfiguration> {
-    let (interval_value, interval_scale) = frame_interval(params.fps);
+/// The stream configuration for `cfg`. All setters exist since macOS 12.3, the first system
+/// that has the class.
+fn configure(cfg: &StartConfig) -> Retained<SCStreamConfiguration> {
     // SAFETY: a fresh configuration object, set up on this thread only; each setter takes the
-    // plain value (usize, bool, u32 fourcc, CMTime) its Apple header declares.
+    // plain value (usize, bool, u32 fourcc, CMTime) its Apple header declares, and
+    // `kCGColorSpaceSRGB` is a constant CFString exported by CoreGraphics (macOS 10.4+).
     unsafe {
         let config = SCStreamConfiguration::new();
-        config.setWidth(out.0 as usize);
-        config.setHeight(out.1 as usize);
-        config.setScalesToFit(true);
-        config.setShowsCursor(params.shows_cursor);
-        config.setPixelFormat(PIXEL_FORMAT_BGRA);
+        config.setWidth(cfg.width as usize);
+        config.setHeight(cfg.height as usize);
+        config.setScalesToFit(cfg.scales_to_fit);
+        config.setShowsCursor(cfg.shows_cursor);
+        config.setPixelFormat(cfg.pixel_format);
         config.setMinimumFrameInterval(CMTime {
-            value: interval_value,
-            timescale: interval_scale,
+            value: cfg.interval.0,
+            timescale: cfg.interval.1,
             flags: CMTimeFlags::Valid,
             epoch: 0,
         });
+        if cfg.srgb {
+            config.setColorSpaceName(kCGColorSpaceSRGB);
+        }
         config
     }
 }
 
-/// Ask for sRGB output on `config`.
-fn set_srgb(config: &SCStreamConfiguration) {
-    // SAFETY: `kCGColorSpaceSRGB` is a constant CFString exported by CoreGraphics (macOS 10.4+).
-    // `setColorSpaceName:` (12.3+) takes a CFString.
-    unsafe { config.setColorSpaceName(kCGColorSpaceSRGB) };
-}
-
-/// The display's size in pixels: its current mode's backing size, else points times the
-/// display's scale from ScreenCaptureKit's frame.
-fn native_pixels(display_id: u32, display: &SCDisplay) -> (u32, u32) {
+/// The display's size in pixels (its current mode's backing size, else points times 1) and in
+/// points (from ScreenCaptureKit's display).
+fn native_pixels(display_id: u32, display: &SCDisplay) -> ((u32, u32), (u32, u32)) {
+    // SAFETY: plain getters on a valid display.
+    let (pw, ph) = unsafe { (display.width(), display.height()) };
+    let points = (
+        pw.clamp(0, MAX_EDGE as isize) as u32,
+        ph.clamp(0, MAX_EDGE as isize) as u32,
+    );
     let mode: Option<CFRetained<CGDisplayMode>> = CGDisplayCopyDisplayMode(display_id);
     let (w, h) = (
         CGDisplayMode::pixel_width(mode.as_deref()),
         CGDisplayMode::pixel_height(mode.as_deref()),
     );
     if w > 0 && h > 0 {
-        return (w.min(MAX_EDGE) as u32, h.min(MAX_EDGE) as u32);
+        return ((w.min(MAX_EDGE) as u32, h.min(MAX_EDGE) as u32), points);
     }
-    // SAFETY: plain getters on a valid display.
-    let (pw, ph) = unsafe { (display.width(), display.height()) };
-    pixels_from_points((pw.max(0) as f64, ph.max(0) as f64), 1.0)
+    (
+        pixels_from_points((points.0 as f64, points.1 as f64), 1.0),
+        points,
+    )
 }
 
 // (4) ---------------------------------------------------------------------------------------

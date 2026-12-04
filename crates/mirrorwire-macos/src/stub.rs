@@ -23,6 +23,8 @@ pub struct ScreenOptions {
     pub cancel: Arc<AtomicBool>,
     /// Told about the Accessibility problem of pen/key input (macOS only; unused here).
     pub input_problem: ProblemSink,
+    /// Path of the log file named in start-failure messages (macOS only; unused here).
+    pub log_path: String,
 }
 
 pub struct ScreenSource;
