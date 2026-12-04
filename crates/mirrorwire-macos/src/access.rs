@@ -7,6 +7,9 @@
 pub enum SckFailure {
     /// `SCStreamErrorUserDeclined`: the user (or the system) refused the capture.
     UserDeclined,
+    /// The system refused to start the capture (`-3802`) on every attempt, including the
+    /// conservative retry; carries the real error text. Not a permission problem.
+    StartRefused(String),
     /// Anything else; the text is the system's own description.
     Other(String),
 }
@@ -23,6 +26,9 @@ pub enum ScreenAccess {
     NeedsRestart,
     /// Permission looks fine but the capture still failed; carries the system's text.
     CaptureFailed(String),
+    /// Every start attempt, including the conservative retry, was refused with `-3802`.
+    /// Typically unsupported or patched hardware; carries the real error text.
+    StartRefused(String),
 }
 
 /// Combine the (non-prompting) preflight answer with what the first capture attempt returned.
@@ -35,6 +41,7 @@ pub fn access_from(preflight: bool, failure: Option<SckFailure>) -> ScreenAccess
         (true, None) => ScreenAccess::Granted,
         (true, Some(SckFailure::UserDeclined)) => ScreenAccess::NeedsRestart,
         (true, Some(SckFailure::Other(text))) => ScreenAccess::CaptureFailed(text),
+        (true, Some(SckFailure::StartRefused(text))) => ScreenAccess::StartRefused(text),
     }
 }
 
@@ -67,6 +74,13 @@ impl ScreenAccess {
                  granted, so this is probably not a permission problem. Details are in the log: \
                  {log}"
             )),
+            ScreenAccess::StartRefused(text) => Some(format!(
+                "Screen capture could not start on this Mac: {text}. macOS refused to start it \
+                 even with the most conservative settings, although Screen Recording is \
+                 granted. This can happen on unsupported or patched hardware, for example a Mac \
+                 patched with OpenCore Legacy Patcher, which MirrorWire does not support. \
+                 Details are in the log: {log}"
+            )),
         }
     }
 
@@ -97,6 +111,18 @@ mod tests {
         );
         assert_eq!(
             access_from(false, Some(SckFailure::Other("x".into()))),
+            ScreenAccess::NotGranted
+        );
+    }
+
+    #[test]
+    fn refused_start_with_permission_granted_is_not_a_permission_message() {
+        assert_eq!(
+            access_from(true, Some(SckFailure::StartRefused("t".into()))),
+            ScreenAccess::StartRefused("t".into())
+        );
+        assert_eq!(
+            access_from(false, Some(SckFailure::StartRefused("t".into()))),
             ScreenAccess::NotGranted
         );
     }
@@ -136,6 +162,20 @@ mod tests {
             .message_with_log("/tmp/a.log")
             .unwrap_or_default();
         assert!(with.ends_with("/tmp/a.log"), "{with}");
+        let refused = ScreenAccess::StartRefused("Stream failed to start (code -3802)".into())
+            .message_with_log("/tmp/a.log")
+            .unwrap_or_default();
+        for part in [
+            "could not start on this Mac",
+            "unsupported or patched hardware",
+            "OpenCore Legacy Patcher",
+            "-3802",
+            "/tmp/a.log",
+        ] {
+            assert!(refused.contains(part), "{refused}");
+        }
+        assert!(!refused.contains("System Settings"), "{refused}");
+        assert!(!refused.contains("quit and reopen"), "{refused}");
         assert!(no_frames_message(5).contains("5 s"));
     }
 }

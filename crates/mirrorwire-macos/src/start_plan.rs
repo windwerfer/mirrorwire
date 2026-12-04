@@ -56,11 +56,12 @@ pub struct StartConfig {
 }
 
 impl StartConfig {
-    /// One line with every field, for the log.
-    pub fn describe(&self) -> String {
+    /// One line with every field, for the log. `queue_depth` is what the configuration object
+    /// reported after setup (we never set it, so it is the system default).
+    pub fn describe(&self, queue_depth: i64) -> String {
         format!(
             "{}x{} pixelFormat '{}' minimumFrameInterval {}/{} showsCursor {} scalesToFit {} \
-             colorSpace {} queueDepth system default",
+             colorSpace {} queueDepth {} (system default)",
             self.width,
             self.height,
             fourcc(self.pixel_format),
@@ -69,6 +70,7 @@ impl StartConfig {
             self.shows_cursor,
             self.scales_to_fit,
             if self.srgb { "sRGB" } else { "system default" },
+            queue_depth,
         )
     }
 }
@@ -110,6 +112,13 @@ pub fn config_for(
         scales_to_fit: true,
         srgb: attempt == Attempt::Standard,
     }
+}
+
+/// True when the system refused to start the capture on every attempt that ran, always with
+/// `SCStreamErrorFailedToStart`, and a retry really happened (two or more attempts). Then the
+/// configuration is not the cause and the window must not blame the permission.
+pub fn refused_on_every_attempt(codes: &[Option<i64>]) -> bool {
+    codes.len() >= 2 && codes.iter().all(|c| *c == Some(FAILED_TO_START))
 }
 
 /// The attempt to make after `done` failed with `code`, or `None` to give up. At most one retry;
@@ -186,15 +195,27 @@ mod tests {
     }
 
     #[test]
+    fn refused_only_when_every_attempt_gave_3802() {
+        let f = Some(FAILED_TO_START);
+        assert!(refused_on_every_attempt(&[f, f]));
+        assert!(!refused_on_every_attempt(&[f]));
+        assert!(!refused_on_every_attempt(&[]));
+        assert!(!refused_on_every_attempt(&[f, Some(-1)]));
+        assert!(!refused_on_every_attempt(&[f, None]));
+        assert!(!refused_on_every_attempt(&[Some(-1), f]));
+        assert!(!refused_on_every_attempt(&[f, Some(USER_DECLINED)]));
+    }
+
+    #[test]
     fn the_description_names_every_field() {
-        let d = config_for(Attempt::Standard, (1920, 1080), None, 60, true).describe();
+        let d = config_for(Attempt::Standard, (1920, 1080), None, 60, true).describe(8);
         for part in [
             "1920x1080",
             "'BGRA'",
             "1/60",
             "showsCursor true",
             "sRGB",
-            "queueDepth",
+            "queueDepth 8",
         ] {
             assert!(d.contains(part), "{d}");
         }

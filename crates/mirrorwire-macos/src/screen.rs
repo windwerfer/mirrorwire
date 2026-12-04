@@ -7,7 +7,7 @@
 
 use crate::access::{access_from, no_frames_message, SckFailure, ScreenAccess};
 use crate::gate::{gate_for, MacVersion, PresentGate};
-use crate::start_plan::{next_attempt, Attempt};
+use crate::start_plan::{next_attempt, refused_on_every_attempt, Attempt};
 use crate::sys::{Capture, Info, Params, Shared};
 use crate::trust::ProblemSink;
 use anyhow::{anyhow, bail, Result};
@@ -91,7 +91,10 @@ fn thread_main(
     let mut attempt = Attempt::Standard;
     let mut first = Capture::start(&params, attempt, shared.clone(), &cancel);
     let mut srgb = true;
+    // The error code of every attempt that failed, in order.
+    let mut codes: Vec<Option<i64>> = Vec::new();
     if let Err(e) = &first {
+        codes.push(e.code);
         if let Some(next) = next_attempt(attempt, e.code) {
             tracing::warn!(
                 "capture attempt \"{}\" failed ({}); retrying once with attempt \"{}\"",
@@ -102,6 +105,9 @@ fn thread_main(
             attempt = next;
             first = Capture::start(&params, attempt, shared.clone(), &cancel);
             srgb = false;
+            if let Err(e) = &first {
+                codes.push(e.code);
+            }
         }
     }
     match first {
@@ -111,7 +117,12 @@ fn thread_main(
                 attempt.name(),
                 e.detail
             );
-            let _ = ready.send(Err((e.failure, e.text)));
+            let failure = if refused_on_every_attempt(&codes) {
+                SckFailure::StartRefused(e.text.clone())
+            } else {
+                e.failure
+            };
+            let _ = ready.send(Err((failure, e.text)));
         }
         Ok(capture) => {
             if attempt != Attempt::Standard {

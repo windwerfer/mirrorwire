@@ -346,7 +346,7 @@ impl Capture {
         };
         let (native, points) = native_pixels(display_id, &display);
         let cfg = config_for(attempt, native, params.cap, params.fps, params.shows_cursor);
-        let config = configure(&cfg);
+        let (config, queue_depth) = configure(&cfg);
         tracing::info!(
             "ScreenCaptureKit start, attempt \"{}\": macOS {}; display {} {}x{} points, \
              {}x{} pixels; configuration {}; streams alive before this one: {}",
@@ -357,7 +357,7 @@ impl Capture {
             points.1,
             native.0,
             native.1,
-            cfg.describe(),
+            cfg.describe(queue_depth),
             LIVE_STREAMS.load(Ordering::Acquire)
         );
         // SAFETY: `initWithDisplay:excludingWindows:` (macOS 12.3+) takes a valid display and an
@@ -406,7 +406,7 @@ impl Capture {
                      (including this one): {}",
                     attempt.name(),
                     e.detail,
-                    cfg.describe(),
+                    cfg.describe(queue_depth),
                     display_id,
                     points.0,
                     points.1,
@@ -463,9 +463,9 @@ impl Capture {
     }
 }
 
-/// The stream configuration for `cfg`. All setters exist since macOS 12.3, the first system
+/// The stream configuration for `cfg` and its `queueDepth` (for the log). All setters exist since macOS 12.3, the first system
 /// that has the class.
-fn configure(cfg: &StartConfig) -> Retained<SCStreamConfiguration> {
+fn configure(cfg: &StartConfig) -> (Retained<SCStreamConfiguration>, i64) {
     // SAFETY: a fresh configuration object, set up on this thread only; each setter takes the
     // plain value (usize, bool, u32 fourcc, CMTime) its Apple header declares, and
     // `kCGColorSpaceSRGB` is a constant CFString exported by CoreGraphics (macOS 10.4+).
@@ -485,7 +485,9 @@ fn configure(cfg: &StartConfig) -> Retained<SCStreamConfiguration> {
         if cfg.srgb {
             config.setColorSpaceName(kCGColorSpaceSRGB);
         }
-        config
+        // The depth we never set, read back for the log.
+        let depth = config.queueDepth() as i64;
+        (config, depth)
     }
 }
 
