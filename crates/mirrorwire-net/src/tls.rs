@@ -14,10 +14,15 @@ use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{DigitallySignedStruct, DistinguishedName, Error, SignatureScheme};
 use std::sync::Arc;
 
+// rustls 0.23.48 deprecates the ring provider because it has no post-quantum key exchange. That
+// needs aws-lc-rs (a C/asm build that is heavy on Android, macOS and F-Droid), so we stay on ring
+// on purpose; the TLS 1.3 + pinned-fingerprint model (AGENTS.md 1.3) is unchanged.
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
+#[allow(deprecated)] // see `provider`
 fn algorithms() -> WebPkiSupportedAlgorithms {
     rustls::crypto::ring::default_provider().signature_verification_algorithms
 }
