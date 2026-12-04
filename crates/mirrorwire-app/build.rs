@@ -7,7 +7,27 @@
 //! crate `mirrorwire-macos` cannot do it for us.
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=windows/mirrorwire.rc");
+    println!("cargo:rerun-if-changed=windows/mirrorwire.manifest");
+    embed_windows_manifest();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg-bins=-Wl,-weak_framework,ScreenCaptureKit");
     }
 }
+
+/// Windows: embed the application manifest (Per-Monitor-V2 DPI awareness for every code path,
+/// `asInvoker`, `supportedOS`). Needed for the presenter's input mapping (W2): winit makes only
+/// the GUI path DPI aware, the command line would see scaled monitor rectangles. The resource
+/// compiler is `rc.exe` of the Windows SDK (found by the `embed-resource` crate); a failure is
+/// a build error, not a silent unaware exe.
+#[cfg(windows)]
+fn embed_windows_manifest() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_resource::compile("windows/mirrorwire.rc", embed_resource::NONE)
+            .manifest_required()
+            .expect("embedding windows/mirrorwire.manifest");
+    }
+}
+
+#[cfg(not(windows))]
+fn embed_windows_manifest() {}
