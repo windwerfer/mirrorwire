@@ -180,11 +180,11 @@ pub struct CapturePrefs {
     pub extend_size: ExtendSize,
 }
 
-/// Default cursor mode. macOS (M5) and Windows (W5) have no separate cursor yet, so they draw the cursor into the
+/// Default cursor mode. macOS has no separate cursor yet (M5), so it draws the cursor into the
 /// video by default, or the viewer would see none.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(target_os = "macos")]
 const DEFAULT_CURSOR: CursorPref = CursorPref::Embedded;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(target_os = "macos"))]
 const DEFAULT_CURSOR: CursorPref = CursorPref::Separate;
 
 impl Default for CapturePrefs {
