@@ -26,6 +26,7 @@ Thomas: "have a look if it's better to bump them a bit higher". Result: lockfile
 
 - **Gates run on this Linux box:** fmt, clippy `-D warnings` for net/proto/film/xtask and for app with `gui,filmcraft` (full workspace clippy and `cargo xtask ci` NOT run: no pkg-config/PipeWire/FFmpeg dev libs), tests net 92 + proto 116+7 + app non-presenter 52 pass; the app `presenter::` tests fail here with and without my changes ("this build has no FFmpeg"), CI runs them with FFmpeg. `cargo deny` ok, `cargo audit` only the allowed paste warning. Loopback, macOS (incl. weak-link check), Windows, Android builds left to CI.
 - **F-Droid:** the lockfile refresh changes APK bytes for future tags; the v0.3.0 tag is untouched. Reproducibility must be rechecked at the next release (`packaging/fdroid/README.md`).
+- **CI on `2ed4fd1`:** CI, CodeQL and Build all success (audit, deny, Flatpak, AppImage, Windows viewer, Android APK, macOS arm64/x86_64/universal DMG incl. weak-link check). SHAs: rustls allow `0934141`, lockfile `192407d`, install-action `0ca0667`, qrcode `88d0142`, HANDOFF `2ed4fd1`. No Dependabot PRs open.
 - **Needs Thomas:** mdns-sd 0.22.1 (recommend: yes, in a later session with a hardware discovery test); eframe 0.38 (only together with a vendor/winit review).
 
 ## Windows presenter: PLAN written (2026-12-04; planning only, docs only, no code, no release, no tag, no version bump, protocol stays 14)
