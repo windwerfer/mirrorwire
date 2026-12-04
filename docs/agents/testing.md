@@ -696,6 +696,14 @@ screen**, not logs. So:
   macOS universal DMG (arm64 slice built on `macos-15`, x86_64 slice on `macos-15-intel` with min 10.13, merged with `lipo`), Flatpak,
   AppImage (Ubuntu 24.04); a `v*` tag creates a GitHub Release with all four. The Intel Mac
   job is the slowest (static FFmpeg build on older runners); that is normal.
+- **Windows import check (`build.yml`, job `Windows viewer`, step "Check PE imports")**: runs
+  `scripts/windows-import-check.py` on the release `mirrorwire.exe`: every imported DLL must be on a
+  system/bundled list and no Win32 function newer than Windows 10 1507 may be imported (so the
+  viewer still starts on old Windows 10 although the presenter needs 19041). The table is printed
+  and written to the job summary. The script itself was tested here against two hand-built PE
+  fixtures (rust-lld, `no_std`, raw-dylib: one importing `InjectSyntheticPointerInput` fails, one
+  importing `GetDpiForMonitor` through the API set passes). What it cannot show: that the exe starts
+  on a real old Windows (needs a machine) and any capture.
 - **macOS link check (`ci.yml`, job `macos-link`, both slices)**: builds a probe and the real app
   (gui + FilmCraft, no FFmpeg) on `macos-15` (arm64, min 11.0) and `macos-15-intel` (x86_64, min
   10.13) and runs `scripts/macos-link-check.sh`: ScreenCaptureKit must be `LC_LOAD_WEAK_DYLIB`

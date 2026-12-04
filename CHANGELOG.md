@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Added
+- **Windows presenter, first step (W1, decision D28; built, NOT tested on real Windows hardware).**
+  The Windows app can present a monitor on **Windows 10 version 2004 (build 19041) or newer**:
+  Windows.Graphics.Capture capture (new crate `mirrorwire-windows`), encoder order NVENC, AMF,
+  Quick Sync, Media Foundation, OpenH264, then FilmCraft (never x264/VAAPI), Mirror only (Extend is
+  disabled with a message), no input from the viewer yet. Windows draws a yellow border around the
+  shared monitor. Older Windows 10 stays a viewer (button off, message); CI checks the exe's
+  imports (`scripts/windows-import-check.py`). The zip README notes that Cisco's OpenH264 patent
+  licence does not cover the OpenH264 inside the third-party FFmpeg build. **Protocol unchanged (14).**
 - **macOS presenter, first step (M1, decision D27; built, not yet tested on a Mac).** The macOS
   app can present on **macOS 12.3 or newer**: ScreenCaptureKit display capture (new crate
   `mirrorwire-macos`), VideoToolbox encode, Mirror only (Extend is disabled with a message), a

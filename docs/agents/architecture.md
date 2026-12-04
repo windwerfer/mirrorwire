@@ -11,6 +11,7 @@ A Cargo workspace with six crates. Lower layers never depend on higher ones.
 | L1 | `mirrorwire-media` | Frame sources (test pattern, portal + PipeWire), H.264 encoder (`Encoder` enum: FFmpeg VAAPI / VideoToolbox / x264 behind cargo feature `ffmpeg`, or pure-Rust FilmCraft behind `filmcraft`), H.264 decoders behind the `VideoDecoder` trait (FFmpeg hardware/software in `decode.rs`, FilmCraft's pure-Rust decoder from `mirrorwire-film` in `film_decode.rs`, the default software decoder except on macOS), YUV→RGBA conversion, the capture→encode loop and the `VideoSink` trait. | `mirrorwire-proto`, `mirrorwire-film` |
 | L1 | `mirrorwire-net` | Identity (self-signed cert), pinned TLS verifiers, QUIC presenter/viewer sessions, pairing (`paired_viewers.json`, pairing code, `mirrorwire://` URI, QR), mDNS announce/browse, persisted presenter and viewer settings (`settings.json`), Linux firewall detection and a best-effort firewalld D-Bus open-port request. | `mirrorwire-proto` |
 | L2 | `mirrorwire-macos` | macOS presenter (D27): ScreenCaptureKit display capture as a `FrameSource` (`ScreenSource`), the runtime gate (macOS 12.3), Screen Recording state and messages, picture size choice, Mirror-only rule, and (M2) pen/key input. Platform-neutral logic (`gate`, `access`, `size`, `mode`, `wait`, `coords`, `input_map`, `trust`) is safe and unit-tested on Linux; `sys.rs` is the **only** module with `unsafe` (D15); `screen.rs` is the safe `ScreenSource`; non-macOS builds get a stub with the same API. Depended on by `mirrorwire-app` on macOS only (its media dependency forces the `filmcraft` feature, the last encoder fallback). | `mirrorwire-proto`, `mirrorwire-media` |
+| L2 | `mirrorwire-windows` | Windows presenter (D28): Windows.Graphics.Capture monitor capture as a `FrameSource` (`ScreenSource`), the runtime gate (build 19041, `RtlGetVersion` + API checks), monitor model/identity, DPI and coordinate maths, texture-copy arithmetic, start plan with the `CaptureBackend` seam (WGC only), Mirror-only rule. Platform-neutral logic (`gate`, `mode`, `monitor`, `coords`, `handoff`, `plan`) is safe and unit-tested on Linux; `src/sys/` is the **only** module tree with `unsafe` (D15); `capture/` (backend trait + `wgc`) and `screen.rs` are safe; non-Windows builds get a stub. Depended on by `mirrorwire-app` on Windows only. | `mirrorwire-proto`, `mirrorwire-media` |
 | L2 | `mirrorwire-app` | The `mirrorwire` binary: CLI (`present`, `view`, `view --headless`, `discover`), presenter and viewer glue, the egui GUI (start screen, presenter status, viewer list, video, stats overlay), and on Linux the opt-in pen pressure (`pen/`: system check and fix text, the virtual uinput pen via the `evdev` crate, the router between it and the portal, on its own `remote-input` thread so no input call runs on the network runtime; D26). | all of the above |
 | L2 | `mirrorwire-android` | The Android viewer: `libmirrorwire_android.so` loaded by the APK. egui (glow) via `android-activity` NativeActivity, MediaCodec decode (`ndk` crate, `AImageReader` → CPU BT.601 limited range → texture), the viewer receive loop. No FFmpeg. On non-Android targets only its pure helpers (`h264`, `yuv`) compile, so host `cargo test` covers them. | `mirrorwire-proto`, `mirrorwire-net`, `mirrorwire-film` |
 
@@ -167,6 +168,22 @@ fed by the existing BGRA to NV12 conversion. Mirror only: Extend is disabled wit
 11: ScreenCaptureKit is linked **weakly** (`-weak_framework`, `crates/mirrorwire-app/build.rs`),
 checked in CI by `scripts/macos-link-check.sh`; the Presenter button is decided at run time
 (`present_gate`). Plan and later milestones: [macos-presenter-plan.md](macos-presenter-plan.md).
+
+**Windows presenter (D28, W1).** `ScreenSource` (crate `mirrorwire-windows`) captures one monitor
+with Windows.Graphics.Capture: a capture thread owns the WinRT apartment, the D3D11 device, the
+backend and the readback; `GraphicsCaptureItem` from `IGraphicsCaptureItemInterop::CreateForMonitor`,
+`Direct3D11CaptureFramePool::CreateFreeThreaded` (2 buffers, BGRA), `FrameArrived` signals the
+thread, the newest frame is copied `CopyResource` -> staging texture -> `Map` -> tight BGRA `Vec`
+(row pitch arithmetic in `handoff.rs`, tested) and `try_send`s on a 2-deep channel. A content size
+change recreates the frame pool; the item closing ends the source with a window message. **Backend
+seam:** `plan::CaptureBackend` (only `Wgc`) and `capture::Backend` (`acquire`, `describe`);
+monitors, identity, coordinates and the readback are backend-neutral, so a DXGI Desktop Duplication
+backend (W8) adds a variant and an implementation without restructuring. Encoder: FFmpeg
+`h264_nvenc`, `h264_amf`, `h264_qsv`, `h264_mf`, `libopenh264`, then FilmCraft (`backend_order`).
+Mirror only; no input, no cursor metadata yet (W2, W5). The same exe runs as a viewer on Windows 10
+before 2004: the gate is decided at run time and `scripts/windows-import-check.py` asserts in CI
+that the exe statically imports nothing newer than Windows 10 1507. Plan:
+[windows-presenter-plan.md](windows-presenter-plan.md).
 
 **macOS presenter input (M2, protocol 14 only).** `ScreenSource::remote_input` returns the
 sender of the `mirrorwire-input` thread (`input.rs`), which the presenter's `RemoteRoute` feeds

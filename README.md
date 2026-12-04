@@ -58,8 +58,11 @@ available. TLS 1.3 with a pinned certificate and a one-time pairing code.
   6-digit code, the presenter remembers the viewer's certificate.
 - **Platforms:** presenter on Linux (Wayland-first; Flatpak and AppImage) and on **macOS 12.3+**
   (mirror only; pen pointer, left click and the four remote keys need the Accessibility
-  permission; new and not yet tested on a Mac). Viewer on Linux, macOS 10.13+ (Intel and Apple
-  Silicon) and Android 8+ (arm64). A browser viewer is planned.
+  permission; new and not yet tested on a Mac) and, in an early form, on **Windows 10 2004
+  (build 19041) or newer** (one monitor via Windows.Graphics.Capture, mirror only, no input yet,
+  yellow border while sharing; built in CI, not yet tested on a real Windows PC). Viewer on Linux,
+  macOS 10.13+ (Intel and Apple Silicon), Windows 10 (zip from the Build workflow) and Android 8+
+  (arm64). A browser viewer is planned.
 - **Cursor as coordinates:** the cursor is sent separately and drawn by the viewer, so it moves
   faster than the video; in pen mode the viewer also draws its own pen dot at once.
 - **No-video modes:** Wacom pen and PowerPoint-remote-only, where the presenter sends no video.

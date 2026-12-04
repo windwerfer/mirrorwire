@@ -583,6 +583,61 @@ order of guards); (f) the plan-B crate (`windows-capture`) is the lever that wou
 2 to 4 from our code (rejected today, section 9); the owner can say so if fewer lines in our tree
 matter more than the dependency weight.
 
+### 9.2 W1 as built (2026-12-04): exact unsafe count (D15 report)
+
+**56 unsafe lines in 19 sites, all in `crates/mirrorwire-windows/src/sys/`** (module-level
+`#[allow(unsafe_code)]` in `lib.rs`, crate otherwise `#![deny(unsafe_code)]`), **0 `unsafe impl`**,
+none in proto/net. Counted by `scripts/count-unsafe.py` (a site runs from `unsafe` to the end of
+its block/statement, an `unsafe fn` counts whole). The estimate above was 80 to 130; the real
+number is lower because the WinRT capture calls are safe and many D3D calls are short.
+
+| File:line | Call | Why unavoidable | Invariant | Lines |
+|---|---|---|---|---|
+| `apartment.rs:17` | `RoInitialize(MULTITHREADED)` | `unsafe fn` | fresh capture thread; `RoUninitialize` in `Drop` on the same thread; type is `!Send` (PhantomData) | 1 |
+| `apartment.rs:28` | `RoUninitialize` | `unsafe fn` | balances the successful `enter` | 1 |
+| `device.rs:33` | `D3D11CreateDevice` (out-pointers) | raw out-pointers | out `Option`s live on the stack; no adapter/module passed; hardware first, WARP second | 13 |
+| `device.rs:54` | `GetAdapter`, `GetDesc` | `unsafe fn` | live interface, description returned by value | 1 |
+| `device.rs:84` | `SetMultithreadProtected` | `unsafe fn` | live interface, no pointers; result ignored | 1 |
+| `device.rs:89` | `CreateDirect3D11DeviceFromDXGIDevice` | `unsafe fn` | live `IDXGIDevice`; returns an owned object | 1 |
+| `item.rs:16` | `IGraphicsCaptureItemInterop::CreateForMonitor` | `unsafe fn`, takes a handle | handle from our own `EnumDisplayMonitors`; stale handle is an `Err` | 1 |
+| `monitors.rs:17` | `unsafe extern "system" fn collect` + the cast of `LPARAM` to `&mut Vec` | FFI callback | `LPARAM` is the address of a `Vec` that outlives the synchronous call; only pushes, bounded at 32; no panic path | 16 |
+| `monitors.rs:41` | `GetMonitorInfoW` with `MONITORINFOEXW` | `unsafe fn`, struct cast | `cbSize` set to the larger struct (documented way to get the device name) | 1 |
+| `monitors.rs:54` | `GetDpiForMonitor` | `unsafe fn` | live out locals | 1 |
+| `monitors.rs:74` | `EnumDisplayMonitors` | `unsafe fn` | callback type matches; `handles` outlives the call | 8 |
+| `readback.rs:23` | `IDirect3DDxgiInterfaceAccess::GetInterface` | `unsafe fn` | live interface; returns an owned reference or an error | 1 |
+| `readback.rs:29` | `ID3D11Texture2D::GetDesc` | `unsafe fn` | live out local | 1 |
+| `readback.rs:44` | `Unmap` in `Drop` of `Mapped` | `unsafe fn` | balances the successful `Map` | 1 |
+| `readback.rs:79` | `CreateTexture2D` (staging) | `unsafe fn` | initialised description, live out `Option` | 1 |
+| `readback.rs:106` | `CopyResource` | `unsafe fn` | same-size, same-format live textures on this device | 1 |
+| `readback.rs:109` | `Map` | `unsafe fn` | staging texture with CPU read access; unmapped by the guard | 4 |
+| `readback.rs:129` | `slice::from_raw_parts` over the mapping | raw pointer + row pitch | length `(h-1)*pitch + w*4` proved by `handoff::plan_copy` (checked arithmetic, clipped to the texture, tested); slice never escapes, copied at once | 1 |
+| `version.rs:16` | `RtlGetVersion` | `unsafe fn` | live struct with `dwOSVersionInfoSize` set | 1 |
+
+Safe alternatives considered: `windows-capture` (rejected in section 9: it hides the same `unsafe`
+in a dependency and does not expose our device and textures; with 56 lines, the 150-line
+threshold for reconsidering it is far away). No `unsafe impl Send/Sync` was needed: every COM
+object lives on the one capture thread that creates it (`screen.rs`), the `windows` crate's own
+`Send` markings are not used.
+
+### 9.3 W1 start-up spike: PE imports (result)
+
+* **What the crate imports.** `windows` 0.62.2 declares every Win32 function with
+  `windows_link::link!("<dll>" "system" fn ...)`, which is raw-dylib: one import-table entry per
+  function, DLL named as in the declaration. W1's functions come from `api-ms-win-core-winrt-l1-1-0`
+  (`RoInitialize`, `RoUninitialize`), `api-ms-win-shcore-scaling-l1-1-1` (`GetDpiForMonitor`),
+  `ntdll` (`RtlGetVersion`), `user32` (`EnumDisplayMonitors`, `GetMonitorInfoW`), `d3d11`
+  (`D3D11CreateDevice`, `CreateDirect3D11DeviceFromDXGIDevice`) and the WinRT activation of the
+  capture classes is by name at run time (`RoGetActivationFactory`), so a missing class cannot
+  stop the exe loading. All of these exist on Windows 10 1507 (Windows 8 / 8.1 API sets). Declarations read in the registry source of `windows` 0.62.2 (Microsoft, MIT OR
+  Apache-2.0).
+* **Assertion in CI.** `scripts/windows-import-check.py` runs on the release exe in the
+  `Windows viewer` job (`build.yml`), prints the table to the log and the job summary and fails on an
+  unlisted DLL or a function newer than 1507 (deny list: the 1607 DPI functions, `SetThreadDescription`, the
+  1809 synthetic pointer functions, the pseudo console). Tested here on two hand-built PE fixtures.
+* **Result on the real exe:** see HANDOFF (filled from the CI run of the pushed commit).
+* **Not shown:** that the exe starts on a real Windows 10 1507 to 1903 machine; the runner is a
+  recent Windows. The gate and the viewer path on such a machine need Thomas or another tester.
+
 ## 10. Packaging
 
 - **What exists:** zip of `mirrorwire.exe` + FFmpeg DLLs + licences + `README.txt` (section 2).
