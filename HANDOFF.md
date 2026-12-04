@@ -1,5 +1,27 @@
 # HANDOFF
 
+## Dependency review (2026-12-04; no version bump, no release, no tag, protocol stays 14)
+Thomas: "have a look if it's better to bump them a bit higher". Result: lockfile refresh + 2 small bumps done; the rest skipped on purpose. Sources: crates.io index (`cargo update --dry-run`), GitHub releases of the projects, rustls 0.23.48 source in the registry.
+
+| Item | Current -> latest | Decision | Reason |
+|---|---|---|---|
+| 69 semver-compatible lockfile packages (rustls 0.23.46->.48, rustls-webpki 0.103.16->.17, sha2 0.11.1->0.11.3, clap 4.6.9->4.6.10, zbus 6.5.0->6.6.0, wgpu/naga 30.0.1->.2, rand 0.10.4, regex, mio, toml, ...) | see `git show` of the Cargo.lock commit | **upgraded** | patch fixes, no Cargo.toml change; vendored winit and eframe untouched; deny and audit clean |
+| rustls ring provider | `ring::default_provider` deprecated in 0.23.48 (no post-quantum) | **kept, `#[allow(deprecated)]` in `tls.rs`** | post-quantum needs aws-lc-rs (C/asm build, heavy on Android/macOS/F-Droid); TLS 1.3 + pin model unchanged |
+| qrcode | 0.14.1 -> 0.15.0 | **upgraded** | low risk (QR round-trip tests pass); needs `features=["std"]` for `Error`; edition 2024, MSRV 1.85 |
+| taiki-e/install-action | v2.90.11 -> v2.90.13 | **upgraded** | SHA pin kept; Dependabot's v2.90.12 is superseded |
+| sonarqube-scan-action v8.5.1, rust-cache v2.9.3, cache v6.1.0, checkout v7.0.1, download-artifact v8.0.2, upload-artifact v7.0.2, flatpak-builder v6.8, codeql-action v4.39.5, dtolnay/rust-toolchain v1 | already latest | none needed | |
+| mdns-sd | 0.21.7 -> 0.22.1 | **skipped (needs Thomas)** | fixes a hostname-rename loop and off-link unicast queries, but 0.22 changes names (escapes kept, our `discovery.rs` shows `get_fullname()`; would need `instance_name_unescaped()`), `ServiceDaemon::new()` now errors when no socket binds (needs a GUI message, AGENTS 1.8), `DaemonStatus` changed. Discovery can only be proven on real hardware (Mac, Android, Fedora) |
+| eframe/egui | 0.37 -> 0.38 | **skipped (hard limit)** | winit/egui/eframe majors interact with `vendor/winit`; NEED_MANAGER if wanted |
+| target-lexicon | 0.13.5 -> 0.13.6 | skipped | build-time transitive of cfg-expr/system-deps, cargo does not take it |
+| Rust toolchain 1.100.0 | latest stable (1.100, 2026-11-05) | none needed | also the F-Droid pin |
+| Android build | no Gradle/AGP/Kotlin/androidx (script build). NDK 27.2.12479018, build-tools 35.0.0, platform 35, JDK 17, cargo-ndk 4.1.2 | **skipped** | pinned together for F-Droid reproducible builds (`packaging/fdroid/README.md`); minSdk 26; no advisory driving a change. Not checked against newer NDK releases |
+| craft-libs (git, rev 068e079...) | pinned rev | not checked | git dependency, not on crates.io; not touched |
+| paste RUSTSEC-2024-0436 | unmaintained warning (already allowed) | unchanged | transitive, no fix |
+
+- **Gates run on this Linux box:** fmt, clippy `-D warnings` for net/proto/film/xtask and for app with `gui,filmcraft` (full workspace clippy and `cargo xtask ci` NOT run: no pkg-config/PipeWire/FFmpeg dev libs), tests net 92 + proto 116+7 + app non-presenter 52 pass; the app `presenter::` tests fail here with and without my changes ("this build has no FFmpeg"), CI runs them with FFmpeg. `cargo deny` ok, `cargo audit` only the allowed paste warning. Loopback, macOS (incl. weak-link check), Windows, Android builds left to CI.
+- **F-Droid:** the lockfile refresh changes APK bytes for future tags; the v0.3.0 tag is untouched. Reproducibility must be rechecked at the next release (`packaging/fdroid/README.md`).
+- **Needs Thomas:** mdns-sd 0.22.1 (recommend: yes, in a later session with a hardware discovery test); eframe 0.38 (only together with a vendor/winit review).
+
 ## Windows presenter: PLAN written (2026-12-04; planning only, docs only, no code, no release, no tag, no version bump, protocol stays 14)
 - **Plan:** `docs/agents/windows-presenter-plan.md` (same structure as the macOS plan, sourced from Microsoft Learn pages, the `windows` 0.62.2 registry source and the shipped BtbN FFmpeg DLL; no third-party capture app or crate source opened, D20). Unverified items are marked in the text.
 - **Proposed D28 is NOT in `decisions.md`** (draft row + log paragraph only in plan section 13). Owner decision that started it: Thomas, 2026-12-04 (pt381u). macOS work is not planned (waits for the iMac).
