@@ -267,8 +267,9 @@ jobs:
           archive: false
           if-no-files-found: error
 
-  # Windows viewer zip (roadmap 7 step 2, D16). LGPL shared FFmpeg DLLs are bundled
-  # next to mirrorwire.exe; no GPL parts (no libx264), so the viewer decodes only.
+  # Windows zip (roadmap 7 step 2, D16; presenter from D28 W1). LGPL shared FFmpeg DLLs are
+  # bundled next to mirrorwire.exe; no GPL parts (no libx264). The presenter encodes with the
+  # FFmpeg hardware backends (nvenc, amf, qsv, mf), libopenh264, then FilmCraft.
   windows:
     name: Windows viewer
     needs: audit
@@ -292,7 +293,11 @@ jobs:
         with:
           key: windows
       - name: Build
-        run: cargo build --release --locked -p mirrorwire-app --no-default-features --features gui,ffmpeg
+        run: cargo build --release --locked -p mirrorwire-app --no-default-features --features gui,ffmpeg,filmcraft
+      # The same exe is the viewer and must start on every Windows 10 the viewer supports: no
+      # static import of a Win32 function newer than 1507 (D28, windows-presenter-plan 1.1).
+      - name: Check PE imports
+        run: python scripts/windows-import-check.py target/release/mirrorwire.exe
       - name: Package zip
         shell: pwsh
         run: |
@@ -301,7 +306,7 @@ jobs:
           Copy-Item "$env:FFMPEG_DIR\bin\*.dll" dist/MirrorWire-windows/
           Copy-Item LICENSE* dist/MirrorWire-windows/
           Copy-Item "$env:FFMPEG_DIR\LICENSE.txt" dist/MirrorWire-windows/FFmpeg-LICENSE.txt
-          Set-Content dist/MirrorWire-windows/README.txt "MirrorWire viewer for Windows. Run mirrorwire.exe. Allow it through the Windows firewall when asked. The DLLs are an unmodified LGPL FFmpeg shared build (BtbN, FFmpeg-LICENSE.txt); source: https://ffmpeg.org and https://github.com/BtbN/FFmpeg-Builds. Presenting from Windows is not supported yet."
+          Copy-Item packaging/windows/README.txt dist/MirrorWire-windows/README.txt
           Compress-Archive dist/MirrorWire-windows dist/MirrorWire-windows.zip
       - name: Smoke test
         run: dist/MirrorWire-windows/mirrorwire.exe --version
