@@ -220,9 +220,9 @@ fn open_source(
                 Box::new(pattern)
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         SourceKind::Portal => open_screen(fps, cursor, controls, ctl)?,
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         SourceKind::Portal => {
             let ctl_status = ctl.clone();
             let status: Arc<dyn Fn(String) + Send + Sync> =
@@ -246,8 +246,9 @@ fn open_source(
     // The test pattern has no input to ask for; never reopen it for the pen. On macOS input is
     // not part of the capture (Accessibility is asked for by the input thread on first use),
     // so the capture is never reopened for it either.
-    c.asked_input =
-        with_input || matches!(args.source, SourceKind::Test) || cfg!(target_os = "macos");
+    c.asked_input = with_input
+        || matches!(args.source, SourceKind::Test)
+        || cfg!(any(target_os = "macos", windows));
     c.asked_cursor = cursor;
     c.asked_mode = mode;
     c.asked_fps = fps;
@@ -343,6 +344,27 @@ fn open_screen(
     )?))
 }
 
+/// Windows.Graphics.Capture monitor capture (Windows 10 2004+, D28). Pen and remote keys are not
+/// part of it yet (W2): the capture is never reopened for them. Failures come back as readable
+/// errors that the window shows (AGENTS.md 1.8).
+#[cfg(windows)]
+fn open_screen(
+    _fps: u32,
+    cursor: CursorCapture,
+    _controls: &Controls,
+    _ctl: &Arc<Mutex<CaptureCtl>>,
+) -> Result<Box<dyn FrameSource>> {
+    if let Some(why) = mirrorwire_windows::present_gate().message() {
+        bail!("{why}");
+    }
+    Ok(Box::new(mirrorwire_windows::ScreenSource::open(
+        mirrorwire_windows::ScreenOptions {
+            cursor,
+            monitor: None,
+        },
+    )?))
+}
+
 #[cfg(all(target_os = "linux", feature = "portal"))]
 #[allow(clippy::too_many_arguments)]
 fn open_portal(
@@ -383,7 +405,11 @@ fn open_portal(
     })?))
 }
 
-#[cfg(not(any(all(target_os = "linux", feature = "portal"), target_os = "macos")))]
+#[cfg(not(any(
+    all(target_os = "linux", feature = "portal"),
+    target_os = "macos",
+    windows
+)))]
 #[allow(clippy::too_many_arguments)]
 fn open_portal(
     _args: &PresentArgs,

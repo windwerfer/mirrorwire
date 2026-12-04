@@ -336,7 +336,14 @@ pub(super) fn quality_controls(ui: &mut egui::Ui, app: &mut MirrorApp, live: &En
                 .on_disabled_hover_text(mirrorwire_macos::mode::EXTEND_UNAVAILABLE);
             ui.weak(mirrorwire_macos::mode::EXTEND_UNAVAILABLE);
         }
-        #[cfg(not(target_os = "macos"))]
+        // Windows mirrors only (D28): Extend is disabled and says why.
+        #[cfg(windows)]
+        {
+            ui.add_enabled(false, egui::Button::new("mirror"))
+                .on_disabled_hover_text(mirrorwire_windows::mode::EXTEND_UNAVAILABLE);
+            ui.weak(mirrorwire_windows::mode::EXTEND_UNAVAILABLE);
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         egui::ComboBox::from_id_salt("capture-mode")
             .selected_text(app.capture.mode.as_str())
             .show_ui(ui, |ui| {

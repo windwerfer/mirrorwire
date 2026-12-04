@@ -6,6 +6,9 @@ pub fn session_from_env() -> String {
     if cfg!(target_os = "macos") {
         return "macOS".into();
     }
+    if cfg!(windows) {
+        return "Windows".into();
+    }
     if cfg!(target_os = "android") {
         return "Android".into();
     }

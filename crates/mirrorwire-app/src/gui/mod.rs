@@ -41,7 +41,7 @@ overflow. Use Auto, CBR or VBR to follow the link.";
 
 /// Why the Presenter button is off on this machine, `None` when it works. Decided once at run
 /// time: on macOS the same binary also runs on systems older than 12.3 (ScreenCaptureKit),
-/// where it is a viewer only (decision D27).
+/// where it is a viewer only (decision D27); on Windows the same below build 19041 (D28).
 fn present_unavailable() -> Option<&'static str> {
     static REASON: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     REASON
@@ -50,7 +50,11 @@ fn present_unavailable() -> Option<&'static str> {
             {
                 mirrorwire_macos::present_gate().message()
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(windows)]
+            {
+                mirrorwire_windows::present_gate().message()
+            }
+            #[cfg(not(any(target_os = "macos", windows)))]
             {
                 (!cfg!(all(target_os = "linux", feature = "portal")))
                     .then(|| "Screen capture is not available on this platform yet.".to_string())

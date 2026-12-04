@@ -180,11 +180,11 @@ pub struct CapturePrefs {
     pub extend_size: ExtendSize,
 }
 
-/// Default cursor mode. macOS has no separate cursor yet (M5), so it draws the cursor into the
+/// Default cursor mode. macOS (M5) and Windows (W5) have no separate cursor yet, so they draw the cursor into the
 /// video by default, or the viewer would see none.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 const DEFAULT_CURSOR: CursorPref = CursorPref::Embedded;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 const DEFAULT_CURSOR: CursorPref = CursorPref::Separate;
 
 impl Default for CapturePrefs {
@@ -320,6 +320,11 @@ pub fn resolve(
     #[cfg(target_os = "macos")]
     {
         prefs.mode = mirrorwire_macos::mode::effective_mode(prefs.mode, true);
+    }
+    // Windows mirrors only (Extend needs a virtual display driver, D28).
+    #[cfg(windows)]
+    {
+        prefs.mode = mirrorwire_windows::mode::effective_mode(prefs.mode, true);
     }
     prefs.fec = resolve_fec_with(cli_fec, env_fec.as_deref(), saved.fec.as_deref());
     let env_adaptive = std::env::var("MIRRORWIRE_ADAPTIVE_BITRATE").ok();

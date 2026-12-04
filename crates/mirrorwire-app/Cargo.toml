@@ -55,3 +55,7 @@ evdev = { version = "0.13", default-features = false }
 # fallback when VideoToolbox cannot open.
 [target.'cfg(target_os = "macos")'.dependencies]
 mirrorwire-macos = { path = "../mirrorwire-macos" }
+
+# Windows only (D28): Windows.Graphics.Capture monitor capture for the presenter.
+[target.'cfg(windows)'.dependencies]
+mirrorwire-windows = { path = "../mirrorwire-windows" }
