@@ -751,6 +751,8 @@ TCC attribution, §7).
 
 ## 11. Phases (re-planned 2026-12-03 after the owner's answers)
 
+> **Amended by D28 (2026-12-04):** protocol 15 is done for **Linux + Windows first** (shared milestone P15 in [windows-presenter-plan.md](windows-presenter-plan.md)). The macOS presenter ignores the new variants until its own later milestone adds the `CGEvent` mapping (items (e) and the keycode map below); the proto, Linux and viewer parts of M3 are then already done.
+
 Each milestone is a **separate fresh session**; each ends green on the gates (`cargo xtask ci`:
 fmt, layer check, clippy `-D warnings`, tests, loopback; `cargo deny`; `cargo audit`) and with
 the hardware checklist handed to Thomas. Effort is rough (one session about 3 to 5 hours of

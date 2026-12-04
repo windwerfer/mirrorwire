@@ -1,8 +1,8 @@
 # Windows presenter: plan (planning only, nothing built)
 
-Status: **plan, 2026-12-04.** No code, no `Cargo.toml`, packaging, CI, `CHANGELOG`, version or
-tag was changed for this document. **D28 below is a proposal, not decided**; it is not in
-[decisions.md](decisions.md). Structure and depth follow
+Status: **plan, 2026-12-04; owner answers recorded the same day (section 14).** No code, no
+`Cargo.toml`, packaging, CI, `CHANGELOG`, version or tag was changed for this document.
+**D28 is DECIDED** and lives in [decisions.md](decisions.md), which is the authority (section 13). Structure and depth follow
 [macos-presenter-plan.md](macos-presenter-plan.md).
 
 Owner decision this plan serves (Thomas, 2026-12-04, pt381u): start building the Windows
@@ -35,18 +35,18 @@ here**, only the points where the two platforms share a milestone (protocol 15, 
 | Question | Answer |
 |---|---|
 | Minimum Windows | **Presenter: Windows 10 version 2004 (build 19041) or newer**, behind a runtime gate (Presenter button disabled with a message, section 1.1). The Windows viewer zip keeps its own minimum; nothing is raised. |
-| Capture | **Windows.Graphics.Capture (WGC)**, monitor and single window, free-threaded frame pool, own monitor/window list in the presenter UI (not the system picker). DXGI Desktop Duplication is the documented alternative **only if Thomas rejects the yellow capture border** (Q2). |
-| Yellow border | **Accepted in v1.** It cannot be removed without `GraphicsCaptureAccess.RequestAccessAsync(Borderless)` plus the `graphicsCaptureWithoutBorder` capability in a *package manifest* (Windows build 20348+) [MS]; an unpackaged zip has no manifest capability (unverified whether any route works), so a border-free WGC would need MSIX packaging. Not pursued. |
+| Capture | **Windows.Graphics.Capture (WGC)**, monitor and single window, free-threaded frame pool, own monitor/window list in the presenter UI (not the system picker). **WGC is the only backend in v1** (owner, Q2); the code keeps a backend seam (section 3.4) so a borderless DXGI Desktop Duplication monitor backend can be added later (optional W8) without restructuring. |
+| Yellow border | **Accepted for now (owner, Q2).** It cannot be removed without `GraphicsCaptureAccess.RequestAccessAsync(Borderless)` plus the `graphicsCaptureWithoutBorder` capability in a *package manifest* (Windows build 20348+) [MS]; an unpackaged zip has no manifest capability (unverified whether any route works), so a border-free WGC would need MSIX packaging. Not pursued. |
 | Cursor | v1: `IsCursorCaptureEnabled = true` (cursor burned into the frame; property exists from build 19041 [MS]). W5: cursor as coordinates via polling `GetCursorInfo` (WGC has no cursor metadata, unverified), cursor image bitmap. |
 | Frames to encoder | v1: GPU texture copied to a CPU staging texture, mapped, handed to the existing `FrameSource`/`RawFrame` BGRA path (same shape as the Linux and macOS sources). GPU `ID3D11VideoProcessor` BGRA->NV12 and zero-copy are later, measured optimisations (section 3.3). |
-| Encode | **FFmpeg, the build we already ship:** it contains `h264_nvenc`, `h264_amf`, `h264_qsv`, `h264_mf` (and no libx264) [binary]. Auto order on Windows: nvenc, amf, qsv, `h264_mf`, then FilmCraft (D23). Direct Media Foundation (`IMFTransform`) only if measured necessary (W7). |
-| Input | `SendInput` for pointer (absolute, virtual desktop), left button, the four remote keys in W2. Scroll, right/middle button, arbitrary keys with protocol 15 in W3. UIPI: input does not reach elevated windows; **no `uiAccess`**. |
-| Pen pressure | **Spike in W5, then opt-in setting (off by default).** `CreateSyntheticPointerDevice` + `InjectSyntheticPointerInput` with `POINTER_PEN_INFO.pressure` (0..1024) exists from Windows 10 1809 [MS]; whether Krita receives it is unverified. v1 is pointer-only. |
-| **Extend** | **Not in this plan; recommend never** unless the owner accepts a signed kernel-adjacent driver install (section 7). The Windows presenter is **mirror-only**; an existing extended desktop can be captured as a monitor. |
+| Encode | **FFmpeg, the build we already ship:** it contains `h264_nvenc`, `h264_amf`, `h264_qsv`, `h264_mf` (and no libx264) [binary]. Auto order on Windows (owner, Q9): `h264_nvenc`, `h264_amf`, `h264_qsv`, `h264_mf`, **`libopenh264` as the last hardware-less fallback**, then FilmCraft (D23); never VAAPI or x264 on Windows. Patent caveat in section 4.2. Direct Media Foundation (`IMFTransform`) only if measured necessary (W7). |
+| Input | `SendInput` for pointer (absolute, virtual desktop), left button, the four remote keys in W2. Scroll, right/middle button, arbitrary keys with protocol 15 (shared milestone **P15**, done now for Linux + Windows; the Windows mapping is W3). UIPI: input does not reach elevated windows; **no `uiAccess`**. |
+| Pen pressure | **Krita test in W5 (owner, Q3), then opt-in setting (off by default) if it works.** `CreateSyntheticPointerDevice` + `InjectSyntheticPointerInput` with `POINTER_PEN_INFO.pressure` (0..1024) exists from Windows 10 1809 [MS]; whether Krita receives it is unverified. v1 is pointer-only. |
+| **Extend** | **DEFERRED, not never (owner, Q8):** an IddCx indirect display driver needs an admin install and driver signing, which conflicts with D1 today; revisit later (section 7). Until then the Windows presenter is **mirror-only**; an existing extended desktop can be captured as a monitor. |
 | Discovery | `mdns-sd` (already in `mirrorwire-net`, 0.21.7 locked, used by the viewer zip). Windows Defender Firewall prompts on the first inbound listen; the prompt needs an administrator, a dismissed prompt creates block rules [MS]. GUI message plus the exact `netsh` command for the user (section 8). |
 | Signing | Unsigned exe stays (SmartScreen warning). Options and cost in section 10; nothing is bought. |
 | `unsafe` | New crate `mirrorwire-windows`, one `sys` module, about **190 to 310 lines in total across W1 to W5** (W1 about 110). **About three to five times the macOS crate (52 lines)**, because every Win32 call in the `windows` crate is `unsafe fn` while WinRT capture calls are safe [crate]. Report in section 9.1. |
-| Protocol | Stays **14** through W1 and W2. W3 is protocol 15 (shared with the macOS plan's M3, section 6). W4 to W6 add no wire change. |
+| Protocol | Stays **14** through W1 and W2. **P15 (protocol 15) is a shared milestone, prioritised now for Linux + Windows** (owner, Q4, D28; section 6); macOS follows in its own later milestone. W3 is the Windows side of it. W4 to W6 add no wire change. |
 
 ### 1.1 Minimum Windows version (item 0)
 
@@ -119,9 +119,12 @@ Windows 11 are above the bar; the Windows 10 versions between 1803 and 1909 are 
   (`pc_vbr`, `u_vbr`), `low_latency`, `quality` [binary]; their meaning is **[unverified]**
   (no FFmpeg docs read). At runtime the DLL loads `nvEncodeAPI` (NVIDIA driver), the AMF runtime
   (AMD driver) and `libvpl`/`libmfx` (Intel driver) itself; none ship in our zip.
-- `libopenh264` is compiled in. **It is not a plan item**: the Cisco patent licence covers Cisco's
-  own binary, not a statically linked build by someone else (**[unverified]**, legal; D8 spirit).
-  If the owner wants a third software option, that is a question, not an assumption.
+- `libopenh264` is compiled in. **Owner decision (Q9, 2026-12-04, D28): it is used as the LAST
+  hardware-less fallback**, after the hardware encoders and `h264_mf`, before FilmCraft. **Patent
+  caveat:** Cisco's OpenH264 patent licence covers only binaries distributed by Cisco; a
+  libopenh264 compiled into a third-party FFmpeg build (the BtbN DLL we ship) is NOT covered.
+  Hence it stays last so hardware encoders are always preferred. README/licence notes must say
+  so when the encoder ships (W1/W6); until then it is documented here only.
 - `crates/mirrorwire-media/src/source/mod.rs`: `FrameSource` (pull `RawFrame`, `PixelFormat`),
   `CursorCapture::{Hidden, Embedded, Metadata}`, `CursorSink`, `CaptureMode`,
   `FrameSource::remote_input`. Same seam the Linux portal and `mirrorwire-macos` use.
@@ -254,6 +257,25 @@ owner, not shipped as both.
    change shows up as a `ContentSize` change; on a change `Recreate` the pool and tell the encoder
    (the reopen path exists for the portal; untested here).
 
+### 3.4 Backend seam (owner addition, 2026-12-04)
+
+WGC is the only backend implemented in v1. The code is arranged so a second one, **DXGI
+Desktop Duplication for borderless full-screen monitor capture** (monitor only, no window
+capture), can be added later (optional milestone W8) **without restructuring**. A small internal
+backend trait or enum (`CaptureBackend`: list targets, start/stop, next frame) separates:
+
+| Backend-neutral (outside the WGC code, tested without Windows where pure) | WGC-specific (inside `sys/`) |
+|---|---|
+| Monitor enumeration and the target list model (monitors, later windows) | `GraphicsCaptureItem` creation, frame pool, session, `FrameArrived` |
+| **Monitor identity** (stable id, rectangle, name) saved in settings, independent of the API handle | Window items (W4) and the cursor switch |
+| DPI and coordinate mapping (physical pixels, 0..65535 to the virtual desktop, section 5.3) | The yellow border behaviour |
+| The `ID3D11Device` and the **GPU texture to encoder handoff** (staging copy, later `VideoProcessor`; section 3.3) | |
+| Content-size change handling, `FrameSource`/`RawFrame` adapter, error text for the GUI | |
+
+A DXGI backend would produce the same `ID3D11Texture2D` into the same handoff; it needs its own
+D15 addendum (`IDXGIOutputDuplication` calls, desktop-switch/`ACCESS_LOST` handling, pointer
+shape) and is **not implemented now**. The Q2 border decision is "accept for now", not final.
+
 ## 4. Encoding
 
 ### 4.1 Requirements (D7, protocol.md section 3)
@@ -278,7 +300,7 @@ Windows in `encode/mod.rs` next to the macOS arm. Each backend opens through `op
 - **Last entry: FilmCraft** (D23), pure Rust, needs `--features filmcraft` in the Windows build
   (`build.yml` today uses `gui,ffmpeg`; W1 adds it, the decoder already ships). D8 forbids
   libx264 in our binaries; the LGPL build has none [binary].
-- **Never `libopenh264`** without an owner decision (section 2).
+- **`libopenh264` is the last FFmpeg entry before FilmCraft** (owner Q9; caveat in section 2). Final Windows Auto order: nvenc, amf, qsv, `h264_mf`, `libopenh264`, FilmCraft.
 - **Per-backend low-latency options (to be set and measured in W1; all [unverified])**:
   `h264_nvenc` (preset/tune/`zerolatency`/`forced-idr` names exist in the DLL strings [binary]),
   `h264_amf` (`usage`, `quality`), `h264_qsv` (`async_depth`, `look_ahead`), `h264_mf`
@@ -399,10 +421,9 @@ Pure function, tested on Linux (neutral module `coords.rs`), same discipline as
 ## 6. Protocol 15 on Windows (item 4)
 
 **State on main:** `PROTOCOL_VERSION = 14`; the four keys only. Protocol 15 (scroll,
-right/middle button, arbitrary keys) is decided in D27 for Linux and macOS but **not implemented**
+right/middle button, arbitrary keys) is decided in D27 and D28 (Linux + Windows first) but **not implemented**
 and not designed on the wire level: the macOS plan M3 lists the work, and the macOS presenter
-(M1, M2) is on main. **Windows plans after protocol 15's proto design**, and W3 is where the
-Windows side lands.
+(M1, M2) is on main. P15 is prioritised right after W2, and W3 is where the Windows side lands.
 
 **Fit (no new wire message, default answer: none).** Windows maps the same messages:
 
@@ -413,13 +434,12 @@ Windows side lands.
 | Arbitrary keys | depends on how protocol 15 names a key. **Layout independence:** if the wire carries a *key identity* such as a USB HID usage or a physical position, map it to scan codes and send `KEYEVENTF_SCANCODE` (physical, then the presenter's layout decides the character, which is what a local keyboard does). If it carries a *character*, send `KEYEVENTF_UNICODE` (layout-independent, no modifiers semantics, a few apps ignore it, **[unverified]**) and VK codes only for non-printing keys. The choice is protocol 15's, made once for Linux (`NotifyKeyboardKeysym` is keysym-based), macOS (`CGEvent` keycodes) and Windows; the Windows mapping table is then a pure, tested function. |
 | Modifiers | key-down/up of `VK_SHIFT` etc.; a modifier stuck at stream end is released when the viewer disconnects (test). |
 
-**Question for the owner (Q4):** protocol 15 is currently scoped as Linux + macOS together. Since
-macOS waits, either (a) do protocol 15 now with proto, Linux, both viewers and Windows, and
-leave the macOS presenter compiling with the new variants **ignored and logged** until its own
-M3 returns (macOS keeps working as pointer/four keys, which is what it has), or (b) delay
-protocol 15 until the iMac is back and ship the Windows presenter on 14 (pointer, left button,
-four keys). **Recommendation: (a)**; it needs the owner's explicit OK because D27 says "Linux and
-macOS together". The four-key slides use case works on 14 either way.
+**Owner decision (Q4, 2026-12-04, D28): (a).** Protocol 15 is done **now for Linux + Windows**
+(shared milestone **P15**: proto, Linux presenter, both viewers, Windows mapping). This amends
+D27's "Linux and macOS together". The macOS presenter ignores the new variants (and logs them)
+until its own later milestone adds the `CGEvent` mapping; it keeps working with pointer and four
+keys. D6: no compatibility code, presenter, viewers and APK update together. The four-key slide
+use case works on 14 either way.
 
 ## 7. Extend mode (virtual second display)
 
@@ -438,12 +458,13 @@ macOS together". The four-key slides use case works on 14 either way.
   of a requested size, plus the signing and installer work that cannot be done by an agent
   alone, plus hardware rounds. **Risk: high** (driver bugs are blue screens only for kernel
   drivers; UMDF failures are contained, but a bad install can leave a phantom monitor).
-- **Recommendation: never in this plan; the Windows presenter is mirror-only**, with the Extend
-  button disabled and the message "Extending needs a virtual display driver; not available on
-  Windows. Connect a second monitor or an HDMI dummy plug and share that monitor." Revisit only
-  if the owner (a) amends D1 for a signed driver the user installs once with an explicit
-  admin prompt, **and** (b) is willing to hold a Partner Center account and certificate. Neither
-  is assumed. Capturing an **already extended** desktop works with the monitor list.
+- **Owner decision (Q8, 2026-12-04, D28): DEFERRED, not never.** An IddCx driver needs an admin
+  install and driver signing, which conflicts with D1 today; revisit on a later owner decision
+  (it would need a D1 amendment and a signing account, neither assumed). Until then the Windows
+  presenter is **mirror-only**, with the Extend button disabled and the message "Extending needs
+  a virtual display driver; not available on Windows. Connect a second monitor or an HDMI dummy
+  plug and share that monitor." Capturing an **already extended** desktop works with the monitor
+  list.
 
 ## 8. Discovery and network
 
@@ -650,61 +671,47 @@ a recent NVIDIA or Intel GPU.
 Each milestone is a **separate fresh session**, ends green on the gates (`cargo xtask ci`,
 `cargo deny`, `cargo audit`) and hands Thomas a checklist. Effort is rough (one session about 3
 to 5 hours of agent work; hardware rounds extra). **No release, tag or version bump** unless
-the owner says so. Protocol 14 until W3.
+the owner says so. Protocol 14 until P15.
 
 | M | Goal | Main files (likely) | Needs Thomas | Protocol |
 |---|---|---|---|---|
 | **W1** (about 2 to 3 sessions, 900 to 1400 LOC) | **Spike first:** PE-import assertion with a throwaway use of the newer Win32 imports (section 1.1) and an `IsSupported` print in CI. Then **WGC monitor capture + FFmpeg encode to an existing viewer**, mirror only: new crate `mirrorwire-windows` (`sys/` sites 1 to 5, neutral modules), `FrameSource` impl, `PRESENT_AVAILABLE` runtime gate and messages, `EncoderBackend` `Nvenc/Amf/Qsv/MediaFoundation` + Windows `Auto` order + FilmCraft in the zip, no-encoder GUI message, Extend disabled with the message, own monitor list, D15 report with the exact lines, README/docs. | new `crates/mirrorwire-windows/`; `media/src/source/mod.rs`; `media/src/encode/{config,mod,ffmpeg}.rs`; `app/src/gui/` and `presenter/`; `xtask` layers; `.github/workflows/build.yml` (flags, import check) | steps 1 to 5, the numbers (rule 1.7) | **No (14)** |
 | **W1b** (optional, about 1 session, 300 to 500 LOC) | GPU `ID3D11VideoProcessor` BGRA -> NV12 with BT.601 limited, only if W1 numbers or 4K say so | `mirrorwire-windows/src/sys/convert.rs` | latency before/after | No |
 | **W2** (about 1 session, 350 to 500 LOC) | **Input on protocol 14:** pointer move, left button, the four keys via `SendInput`; coordinate mapping (neutral, tested); UIPI hint message; DPI manifest if needed (section 5.3); `FrameSource::remote_input` channel on a dedicated thread (like `mirrorwire-input` on macOS) | `mirrorwire-windows` (`input.rs`, `coords.rs`), `app/src/presenter/`, `build.rs` | step 6 | **No (14)** |
-| **W3** (about 1 session on the Windows side, plus the shared protocol 15 milestone) | **Protocol 15 on Windows:** wheel, right/middle, arbitrary keys, per the shared wire design (section 6). The proto + Linux + viewers part is **not Windows work**; it is the macOS plan's M3 and needs Q4 answered first | `mirrorwire-windows/input.rs`, `key_map.rs`; shared: `proto`, `net` tests, `media/source/remote.rs`, viewers, `protocol.md`, `CHANGELOG.md` | step 7; Linux T480s part | **YES: 14 -> 15** (shared) |
+| **P15** (shared milestone, **prioritised now, placed right after W2**; about 2 to 3 sessions across crates, the macOS plan's M3 minus the macOS part) | **Protocol 15 on Linux + Windows:** proto variants + tests, Linux presenter portal mapping, desktop viewer and Android viewer, `protocol.md`, `CHANGELOG.md`; the Windows mapping is W3. The macOS presenter ignores the variants until its own later milestone (D28). See the macOS plan M3 for the work list. | `crates/proto`, `crates/net`, `media/src/source/remote.rs`, viewers, docs | Linux part on the T480s | **YES: 14 -> 15** |
+| **W3** (about 1 session, after P15) | **Protocol 15 on Windows:** wheel, right/middle, arbitrary keys, per the shared wire design (section 6). The proto + Linux + viewers part is **not Windows work**; it is P15 (Q4 answered: now, Linux + Windows) | `mirrorwire-windows/input.rs`, `key_map.rs`; shared: `proto`, `net` tests, `media/source/remote.rs`, viewers, `protocol.md`, `CHANGELOG.md` | step 7 | No (15 from P15) |
 | **W4** (about 1.5 sessions, 450 to 700 LOC) | **Window capture + picker** (monitor/window list in the presenter UI, refresh, saved target, "window gone/minimised" message, input mapped to the window rectangle) | `mirrorwire-windows` (`windows.rs`, neutral picker model), `app/src/gui/`, settings | step 8 | No |
 | **W5** (about 1.5 sessions, 300 to 450 LOC, plus a half-session spike) | **Krita pressure spike**, then the opt-in setting; **cursor as coordinates** (`GetCursorInfo` polling, cursor image, `CursorEvent`) with the Embedded fallback | `mirrorwire-windows` (`pen.rs`, `cursor.rs`), presenter cursor wiring, GUI | step 9; Krita installed | No (`pressure` exists since protocol 11) |
 | **W6** (about 1 session, 200 to 350 LOC of script/CI/docs) | **Packaging, CI, docs:** manifest, README.txt wording, firewall message and command (section 8), `testing.md`, `architecture.md`, `roadmap.md` (item 7 step 3 moved), `CHANGELOG.md`. No release | `.github/workflows/*`, `build.rs`, `README.md`, docs | end-to-end; SmartScreen photo | No |
+| **W8** (optional, own milestone, only if the owner wants borderless capture; estimate 2 sessions, 400 to 600 LOC) | **Borderless full-screen via DXGI:** a second `CaptureBackend` (section 3.4) using DXGI Desktop Duplication, monitor only (no window capture), own D15 addendum, the same handoff, a GUI choice "borderless full-screen (no window capture)". | `mirrorwire-windows/src/sys/dxgi.rs`, GUI target picker | latency and border check | No |
 | **W7** (optional, 2 sessions, 400 to 600 LOC, only if the W1 numbers fail the latency or IDR gate) | Direct Media Foundation encoder (section 4.3), own D15 report | `mirrorwire-windows/src/sys/mf.rs`, `media/encode` | latency A vs B | No |
 
-Dependencies: W1 before everything; W2 after W1; **W3 after W2 and after Q4**; W4 after W1
+Dependencies: W1 before everything; W2 after W1; **P15 after W2, W3 after P15**; W4 after W1
 (independent of W2/W3 except the input mapping to a window, done in W4); W5 after W2; W6 after
 W1 to W5 (the README parts can be written earlier); W7 any time after the W1 numbers. Rough
 total: **8 to 11 sessions** plus hardware rounds with Thomas.
 
-## 13. Proposed D28 (not decided)
+## 13. D28 (DECIDED 2026-12-04)
 
-Next free number: **D28** (decisions.md ends at D27 [repo]). **Do not add it to decisions.md
-until the owner answers Q1 to Q9.**
+**D28 is decided and recorded in [decisions.md](decisions.md) (table row and decision-log entry,
+owner-authorised). That file is the authority**; the earlier draft that stood here is removed so
+the two cannot drift. In short: Windows 10 build 19041 minimum (runtime gate); WGC only in v1
+with a backend seam for a later DXGI monitor backend (W8); mirror only, Extend deferred; FFmpeg
+encoders nvenc, amf, qsv, `h264_mf`, `libopenh264` (last, patent caveat), FilmCraft; `SendInput`;
+protocol 15 now for Linux + Windows (amends D27's order); window capture in v1; Krita test then
+opt-in pen pressure; unsigned; contained `unsafe` crate. D16's "presenter later" step started
+under D28.
 
-**Decision-table row (draft):**
+## 14. Owner questions (answered by Thomas, 2026-12-04, except Q7)
 
-| D28 | **Windows presenter (owner start 2026-12-04; PROPOSED).** Minimum **Windows 10 build 19041**; capture with **Windows.Graphics.Capture only** (monitor and single window, own picker, yellow capture border accepted, no second capture path unless the owner rejects the border), no older path. Windows below 19041 stay viewers only; the zip keeps its viewer minimum and a runtime gate disables the Presenter button with a message. **Mirror only:** Extend needs an indirect-display driver (signed, admin install), which D1 forbids; revisit only on an owner decision. **Encoding: FFmpeg** (`h264_nvenc`, `h264_amf`, `h264_qsv`, `h264_mf` from the shipped LGPL build, then FilmCraft D23, never x264, no `libopenh264`); direct Media Foundation only if measured necessary. **Input:** `SendInput` (pointer, left button, four keys; scroll, right/middle, arbitrary keys with protocol 15); no `uiAccess`, no elevation, UIPI limit shown in the GUI. **Pen pressure:** a time-boxed Krita spike (W5), then an opt-in setting, off by default; pointer-only if it fails. **Unsafe (D15):** one new crate `mirrorwire-windows`, `#[allow(unsafe_code)]` only on `sys/`, estimate 190 to 310 lines for W1 to W5, report in the plan section 9.1. Firewall: Windows' own prompt plus a GUI hint and a command shown for the user, never run. | The owner wants the PC he presents from to work like the Linux laptop and the Mac. WGC is the only supported Windows API with window capture and mostly safe WinRT bindings; the shipped FFmpeg already has the GPU encoders of all three vendors and a Microsoft software encoder, so no encoder code is written first; `SendInput` is the documented input API and needs no privilege. Rejected: DXGI Desktop Duplication as a second path (no window capture, more `unsafe`; only if the border is refused), `windows-capture` crate (CPU-buffer API, extra dependencies), `enigo`, IddCx driver (D1, signing, admin), `uiAccess`, `libopenh264` (patent licence unclear), GPL FFmpeg (D8). Plan: [windows-presenter-plan.md](windows-presenter-plan.md). |
-
-**Decision-log paragraph (draft):**
-
-- **2026-12-04 (D28, Windows presenter, PROPOSED; amends nothing in D1):** the owner (Thomas)
-  chose to build the Windows presenter next; the macOS presenter waits for the 2017 iMac. The
-  plan was written from Microsoft Learn pages and the `windows` crate registry source only
-  (D20); no third-party capture application or crate source was opened. Findings that shaped
-  the proposal: WGC needs build 18362 for the window/monitor interop and 19041 for the cursor
-  switch; its yellow border cannot be removed without a user consent prompt and a *package
-  manifest* capability, so the unpackaged zip accepts it; DXGI duplication has no border but no
-  window capture; the shipped BtbN LGPL FFmpeg registers `h264_nvenc`, `h264_amf`, `h264_qsv`,
-  `h264_mf` and no libx264, and currently `Encoder::new` Auto on Windows is VAAPI then x264, so it
-  can only fail until W1 fixes it; every Win32 and COM call in `windows` 0.62.2 is `unsafe fn`,
-  WinRT capture calls are safe, hence the `mirrorwire-windows` containment and the line
-  estimates. Unverified and to be measured: latency of each encoder, `h264_mf` options, IDR on
-  demand per backend, Krita pressure from a synthetic pen, firewall/mDNS behaviour, whether a
-  GitHub runner can run WGC at all. Protocol 15 stays shared with the macOS plan; Q4 asks
-  whether to ship it now without the macOS part.
-
-## 14. Owner questions (only Thomas can answer)
-
-| Q | Question | Options | Recommendation |
+| Q | Question | Answer | Recorded in |
 |---|---|---|---|
-| Q1 | **Minimum Windows version for the Presenter** | (a) Windows 10 build 19041 (2004) and newer; (b) 18362 (1903), cursor always burned in; (c) Windows 11 only (build 22000+), `IsBorderRequired` available | **(a).** (b) forfeits cursor-as-coordinates; (c) cuts users for a border switch we cannot use unpackaged. |
-| Q2 | **The yellow capture border** | (a) accept it, WGC only; (b) DXGI Desktop Duplication, no border, no window capture, more unsafe; (c) WGC with borderless access, which needs MSIX/package identity and a consent prompt (unverified for unpackaged) | **(a).** (b) only if you refuse the border; (c) is packaging work not in this plan. |
-| Q3 | **Pen pressure** in v1? | (a) not in v1; spike in W5, then opt-in (off by default); (b) in v1 with W2; (c) never | **(a)**, same rule as D26 and the macOS plan; flip the default after a hardware run. |
-| Q4 | **Protocol 15 timing** (D27 says Linux and macOS together) | (a) do it now for Linux, the viewers and Windows; the macOS presenter compiles with the new variants ignored and logged until its own M3; (b) wait for the iMac, ship Windows on protocol 14 first | **(a)** (needs your OK because it changes D27's "together"); the four-key slide use case works on 14 either way. |
-| Q5 | **Window capture in v1** | (a) yes (W4, after the monitor capture works); (b) monitor only | **(a)**, as for macOS (D27); it is its own milestone, W1 does not wait for it. |
-| Q6 | **Signing** | (a) stay unsigned, document SmartScreen; (b) a signing trial later (cost: a certificate or a Microsoft signing service, **I will not buy anything**) | **(a)** now; decide (b) after the first real user report. |
-| Q7 | **Test machine** | Which Windows version and GPU vendor will you test on? Is a second monitor available? Is Krita installed? | Needed before W1's hardware round; assumed otherwise: Windows 10 22H2 or Windows 11 with NVIDIA or Intel. |
-| Q8 | **Extend** | (a) never (mirror only, Extend disabled); (b) later, only with a D1 amendment + signing account | **(a).** |
-| Q9 | **`libopenh264` as a software fallback** (it is compiled into the shipped FFmpeg) | (a) ignore, FilmCraft is the software fallback; (b) allow it after a licence review | **(a).** |
+| Q1 | Minimum Windows version for the Presenter | **Windows 10 version 2004 (build 19041)**, runtime gate; viewer minimum unchanged | D28, section 1.1 |
+| Q2 | The yellow capture border | **Accepted for now; WGC only in v1.** Owner addition: design a backend seam so DXGI borderless full-screen monitor capture can be added later without restructuring; planned optional **W8**, not implemented | D28, section 3.4 |
+| Q3 | Pen pressure | **Krita pressure test in W5** (`InjectSyntheticPointerInput`), then **opt-in, off by default**, if it works | D28, section 5.4 |
+| Q4 | Protocol 15 timing | **YES, now, for Linux + Windows** (shared milestone **P15**, after W2); macOS follows later, ignores the variants until then. **Amends D27** | D28, D27 note, section 6 |
+| Q5 | Window capture in v1 | **Yes**, own list/picker, not `GraphicsCapturePicker` (W4) | D28, section 3.3 |
+| Q6 | Signing | **Stay unsigned, accept SmartScreen.** Nothing is bought | D28, section 10 |
+| Q7 | Test machine | **Unknown; Thomas will tell later. Open, does not block** (assumed meanwhile: Windows 10 22H2 or 11 with NVIDIA or Intel) | |
+| Q8 | Extend | **DEFERRED, not never:** IddCx needs admin install and signing (conflicts with D1 today); revisit later; mirror-only until then | D28, section 7 |
+| Q9 | `libopenh264` | **Used as the LAST hardware-less fallback** (nvenc, amf, qsv, h264_mf, libopenh264, FilmCraft); patent caveat documented; README/licence note when it ships | D28, section 4.2 |

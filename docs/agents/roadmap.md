@@ -551,7 +551,16 @@ Found while writing these docs (2026-11-12, commit `f7677c7`). Fix them in their
   packaging/signing, M7 optional direct VideoToolbox ([macos-presenter-plan.md](macos-presenter-plan.md)
   section 11). **M2 (input) is built too** (2026-12-03, not tested on a Mac): pointer move, left
   click/drag and the four remote keys via `CGEvent`, Accessibility asked on first pen/key use.
-  Scroll, right click and arbitrary keys wait for M3 (protocol 15). No window capture yet.
+  Scroll, right click and arbitrary keys wait for M3 (protocol 15). Per D28, protocol 15 lands for Linux + Windows first (milestone P15); the macOS mapping (M3) follows later. No window capture yet.
+- **Windows presenter (D28, decided 2026-12-04; nothing built):** Windows 10 build 19041+, WGC
+  only (backend seam kept for an optional borderless DXGI monitor backend, W8), mirror only
+  (Extend deferred), FFmpeg encoders nvenc/amf/qsv/h264_mf/libopenh264 (last)/FilmCraft,
+  `SendInput`, window capture in v1, unsigned. Milestones W1 (WGC capture + encode), W2 (input
+  on protocol 14), **P15 (protocol 15, shared, now for Linux + Windows; macOS later)**, W3
+  (Windows protocol 15 mapping), W4 (window picker), W5 (Krita pen test + cursor), W6
+  (packaging/docs), optional W1b, W7, W8 ([windows-presenter-plan.md](windows-presenter-plan.md)
+  section 12). Step 3 of item 7 below is superseded by this entry. Test machine still unknown
+  (not blocking).
 - **Desktop viewer decode queue is 2 deep** (`viewer.rs` `DECODE_QUEUE`). On Android the same
   depth made every slow keyframe overflow the queue, flush it, and request another keyframe:
   ~1 picture/s on the emulator, a frozen picture on the owner's phone. Android now uses 6 and
