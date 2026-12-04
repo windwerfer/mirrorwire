@@ -4,6 +4,7 @@
 
 use crate::capture::{self, Event};
 use crate::gate::{gate_for, Facts, PresentGate};
+use crate::input_map::ProblemSink;
 use crate::monitor::{MonitorId, MonitorInfo};
 use crate::plan::{plan, CaptureRequest};
 use crate::sys;
@@ -30,6 +31,8 @@ pub struct ScreenOptions {
     pub cursor: CursorCapture,
     /// The monitor saved in settings, if any.
     pub monitor: Option<MonitorId>,
+    /// Told about blocked or paused pen/key input: `Some(text)` to show, `None` to clear.
+    pub input_problem: ProblemSink,
 }
 
 /// Every monitor Windows lists.
@@ -67,6 +70,7 @@ pub fn present_gate() -> PresentGate {
 
 struct Started {
     describe: String,
+    monitor: MonitorId,
     cursor: CursorCapture,
     cursor_note: Option<String>,
     notes: Vec<String>,
@@ -101,10 +105,14 @@ pub struct ScreenSource {
     thread: Option<JoinHandle<()>>,
     seq: u64,
     reported_end: bool,
+    /// Pen and remote-key input for the shared monitor (`FrameSource::remote_input`).
+    input: Option<tokio::sync::mpsc::Sender<mirrorwire_proto::control::RemoteInput>>,
+    input_note: Option<String>,
 }
 
 impl ScreenSource {
     pub fn open(options: ScreenOptions) -> Result<Self> {
+        let input_problem = options.input_problem.clone();
         let shared = Arc::new(Shared::default());
         let (frames_tx, frames) = bounded::<RawFrame>(QUEUE);
         let (recycle, recycle_rx) = bounded::<Vec<u8>>(QUEUE + 1);
@@ -127,15 +135,27 @@ impl ScreenSource {
                 .map_err(|e| anyhow!("could not start the capture thread: {e}"))?
         };
         match ready_rx.recv_timeout(OPEN_TIMEOUT) {
-            Ok(Ok(info)) => Ok(Self {
-                frames,
-                recycle,
-                shared,
-                info,
-                thread: Some(thread),
-                seq: 0,
-                reported_end: false,
-            }),
+            Ok(Ok(info)) => {
+                let (input, input_note) =
+                    match crate::input::spawn(info.monitor.clone(), input_problem) {
+                        Ok(tx) => (Some(tx), None),
+                        Err(e) => {
+                            tracing::warn!("input thread: {e}");
+                            (None, Some(format!("pen and remote keys unavailable: {e}")))
+                        }
+                    };
+                Ok(Self {
+                    frames,
+                    recycle,
+                    shared,
+                    info,
+                    thread: Some(thread),
+                    seq: 0,
+                    reported_end: false,
+                    input,
+                    input_note,
+                })
+            }
             Ok(Err(why)) => {
                 let _ = thread.join();
                 bail!("{why}")
@@ -210,6 +230,7 @@ fn capture_thread(
     tracing::info!("capture: {describe}");
     let _ = ready.send(Ok(Started {
         describe,
+        monitor: start.monitor.id.clone(),
         cursor: start.cursor_capture,
         cursor_note: start.cursor_note.clone(),
         notes: start.notes.clone(),
@@ -292,6 +313,16 @@ impl FrameSource for ScreenSource {
             self.shared.frames.load(Ordering::Relaxed),
             self.shared.dropped.load(Ordering::Relaxed)
         )
+    }
+
+    fn remote_input(
+        &self,
+    ) -> Option<tokio::sync::mpsc::Sender<mirrorwire_proto::control::RemoteInput>> {
+        self.input.clone()
+    }
+
+    fn input_note(&self) -> Option<String> {
+        self.input_note.clone()
     }
 
     fn cursor_capture(&self) -> CursorCapture {

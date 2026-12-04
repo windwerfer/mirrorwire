@@ -5,10 +5,11 @@
 //! every COM object lives on the one capture thread that creates it.
 //!
 //! Plan section 9.1 sites: 1 `apartment`, 2 `device`, 3 `item`, 4 `readback`, 5 `monitors`;
-//! `version` reads the OS version. The exact count is in HANDOFF.md.
+//! `version` reads the OS version; `input` (W2) is the one `SendInput` call. The exact count is in HANDOFF.md.
 
 pub mod apartment;
 pub mod device;
+pub mod input;
 pub mod item;
 pub mod monitors;
 pub mod readback;

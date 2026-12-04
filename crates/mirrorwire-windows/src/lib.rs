@@ -29,6 +29,8 @@ pub use monitor::{MonitorId, MonitorInfo};
 #[cfg(windows)]
 mod capture;
 #[cfg(windows)]
+mod input;
+#[cfg(windows)]
 mod screen;
 #[cfg(windows)]
 #[allow(unsafe_code)]

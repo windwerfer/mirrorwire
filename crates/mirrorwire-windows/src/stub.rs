@@ -2,6 +2,7 @@
 //! without `cfg` at every site. Nothing here captures anything.
 
 use crate::gate::PresentGate;
+use crate::input_map::ProblemSink;
 use crate::monitor::{MonitorId, MonitorInfo};
 use anyhow::{bail, Result};
 use mirrorwire_media::frame::RawFrame;
@@ -22,6 +23,8 @@ pub struct ScreenOptions {
     pub cursor: CursorCapture,
     /// The monitor saved in settings, if any.
     pub monitor: Option<MonitorId>,
+    /// Told about blocked or paused pen/key input: `Some(text)` to show, `None` to clear.
+    pub input_problem: ProblemSink,
 }
 
 pub struct ScreenSource;
