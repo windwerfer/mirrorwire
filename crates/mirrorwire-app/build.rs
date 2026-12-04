@@ -23,9 +23,12 @@ fn main() {
 #[cfg(windows)]
 fn embed_windows_manifest() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        embed_resource::compile("windows/mirrorwire.rc", embed_resource::NONE)
+        if let Err(e) = embed_resource::compile("windows/mirrorwire.rc", embed_resource::NONE)
             .manifest_required()
-            .expect("embedding windows/mirrorwire.manifest");
+        {
+            eprintln!("could not embed windows/mirrorwire.manifest: {e}");
+            std::process::exit(1);
+        }
     }
 }
 
