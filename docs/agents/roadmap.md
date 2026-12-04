@@ -309,7 +309,7 @@ target), **planned**, **idea**. Update this file when an item moves.
    (`--no-default-features --features gui`; no portal, no PipeWire), FFmpeg from a shared LGPL
    build (BtbN) via `FFMPEG_DIR`. Not yet run on a real Windows machine. Step 2 (**built 2026-11-18**, `Windows viewer` job in build.yml: zip with mirrorwire.exe, LGPL
    FFmpeg DLLs, licence files and a README; `--version` smoke test only, never run on a real
-   Windows machine; an FFmpeg-free zip is a later option, decode speed unchecked). Step 3 (**W1 built 2026-12-04, D28, not yet run on Windows hardware**; W2+ in [windows-presenter-plan.md](windows-presenter-plan.md)): presenter
+   Windows machine; an FFmpeg-free zip is a later option, decode speed unchecked). Step 3 (**W1 and W2 (input) built 2026-12-04, D28, not yet run on Windows hardware**; W3+ in [windows-presenter-plan.md](windows-presenter-plan.md)): presenter
    capture via Windows Graphics Capture / DXGI, no admin prompts; encoder via FFmpeg
    (h264_mf/NVENC/QSV/AMF or x264 is not available in LGPL builds, so check). Firewall on
    Windows: `net/firewall.rs` is a no-op there; a message must tell the user to allow the

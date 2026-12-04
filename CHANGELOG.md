@@ -11,6 +11,14 @@
   shared monitor. Older Windows 10 stays a viewer (button off, message); CI checks the exe's
   imports (`scripts/windows-import-check.py`). The zip README notes that Cisco's OpenH264 patent
   licence does not cover the OpenH264 inside the third-party FFmpeg build. **Protocol unchanged (14).**
+- **Windows presenter input (W2; built, NOT tested on real Windows hardware).** A viewer's Pen
+  mode and the four remote keys now work on a Windows presenter: pointer move, left click and
+  drag, Right / Left / Space / Escape, sent with `SendInput` onto the shared monitor (multi-monitor
+  and 125%/150% scaling aware). Windows does not let a normal program send input into a window
+  running as administrator; the presenter window then shows an orange hint. The exe now embeds an
+  application manifest (Per-Monitor-V2 DPI awareness for every code path, `asInvoker`, no
+  `uiAccess`). Scroll, right click and arbitrary keys follow with protocol 15. **Protocol
+  unchanged (14).**
 - **macOS presenter, first step (M1, decision D27; built, not yet tested on a Mac).** The macOS
   app can present on **macOS 12.3 or newer**: ScreenCaptureKit display capture (new crate
   `mirrorwire-macos`), VideoToolbox encode, Mirror only (Extend is disabled with a message), a

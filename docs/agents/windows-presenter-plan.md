@@ -360,8 +360,11 @@ list of reasons and "Update your graphics driver" (rule 1.8), like `no_encoder_m
   maps to the **primary monitor only** [MS MOUSEINPUT]. Left button `LEFTDOWN`/`LEFTUP` (flags
   mark *changes*, not held state [MS]).
 - **Keys (protocol 14):** `KEYBDINPUT` with virtual-key codes `VK_RIGHT`, `VK_LEFT`, `VK_SPACE`,
-  `VK_ESCAPE`, key down then key up (the arrows should carry `KEYEVENTF_EXTENDEDKEY`,
-  **[unverified]**, KEYBDINPUT page not fetched). The MS example for `SendInput` shows VK-based
+  `VK_ESCAPE`, key down then key up (the arrows carry `KEYEVENTF_EXTENDEDKEY`: **verified in W2**, Microsoft Learn "Keyboard Input
+  Overview", section "Extended-Key Flag", lists "the Insert, Delete, Home, End, Page Up, Page
+  Down, and Arrow keys in the clusters to the left of the numeric keypad" as extended keys; the
+  KEYBDINPUT page says the flag means the scan code is a two-byte sequence starting 0xE0, and
+  that `wVk` must be 1..254; Space and Escape are not extended). The MS example for `SendInput` shows VK-based
   down/up pairs [MS]. A held modifier from the real keyboard can interfere ("does not reset the
   keyboard's current state" [MS]).
 - **Foreground:** `SendInput` goes to whatever window has focus; the presenter does not move
@@ -381,11 +384,28 @@ Pure function, tested on Linux (neutral module `coords.rs`), same discipline as
    1.9, no overflow: `u32`/`i64` math).
 3. Normalise for `MOUSEEVENTF_VIRTUALDESK`: origin and size from `GetSystemMetrics`
    `SM_XVIRTUALSCREEN`, `SM_YVIRTUALSCREEN`, `SM_CXVIRTUALSCREEN`, `SM_CYVIRTUALSCREEN`
-   (symbols documented with the metrics page, **[unverified]**: not fetched here);
-   `nx = (px - vx) * 65535 / (vw - 1)`. The exact rounding that lands on the right pixel at the
-   edges is **unverified**; the corner test in W2 decides it.
+   (the metrics page was fetched in W2: the virtual screen is "the bounding rectangle of all
+   display monitors", and the page says `GetSystemMetrics` "is not DPI aware"). **As built, W2
+   does not call `GetSystemMetrics`:** the virtual desktop is the union of our own
+   `EnumDisplayMonitors` list (`coords::virtual_desktop`), which is the same rectangle and agrees
+   with the monitor rectangles by construction. Normalisation `coords::normalise_virtual`: first
+   pixel 0, last pixel 65535, and `n = max(round(o * 65535 / (w - 1)), ceil(o * 65536 / w))`.
+   Microsoft does not document how Windows maps `n` back to a pixel; the tests check every
+   pixel of five desktop sizes under both common readings (`floor(n * w / 65536)` and
+   `round(n * (w - 1) / 65535)`) and the formula lands on the right pixel in both (plain
+   `round(...)` alone fails the floor reading at pixel 1). **Still unverified on hardware:** the
+   corner test (HANDOFF) shows which reading Windows really uses.
 4. **DPI:** Per-Monitor-V2 awareness makes all of the above physical pixels. Otherwise Windows
-   virtualises coordinates per monitor and 125%/150% scaling would shift the pointer. Set by an
+   virtualises coordinates per monitor and 125%/150% scaling would shift the pointer.
+   **Finding (W2):** `vendor/winit` calls `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`
+   (falling back to PER_MONITOR_AWARE) in `become_dpi_aware`, which `EventLoop::new` runs, so the
+   **GUI path** is aware, but the **command-line path** (no event loop) was unaware, and an exe
+   with no manifest starts unaware until something sets it. W2 therefore embeds a manifest
+   (`crates/mirrorwire-app/windows/mirrorwire.manifest`, `dpiAwareness` PerMonitorV2 plus
+   `dpiAware` true/pm for Windows 8.1 to 10 1511, `asInvoker`, `uiAccess` false, `supportedOS`
+   7 to 11) with `embed-resource` 3.0.12 (MIT, build-time, Windows hosts only), per Microsoft
+   Learn "Setting the default DPI awareness for a process" (manifest recommended over the API).
+   winit's later call then fails harmlessly (awareness is already set). Set by an
    **application manifest** (`dpiAwareness` `PerMonitorV2`, build script with `embed-resource`
    3.0.12, MIT [crate] or `winres` 0.1.12 MIT [crate]), not by `SetProcessDpiAwarenessContext`
    (`unsafe fn` [crate]); whether `winit`/eframe already sets it is **[unverified]**; check
@@ -619,6 +639,22 @@ threshold for reconsidering it is far away). No `unsafe impl Send/Sync` was need
 object lives on the one capture thread that creates it (`screen.rs`), the `windows` crate's own
 `Send` markings are not used.
 
+### 9.2b W2 as built (2026-12-04): exact unsafe delta (D15 report)
+
+**Before:** 56 unsafe lines in 19 sites, 0 `unsafe impl`. **After:** **57 lines in 20 sites, 0
+`unsafe impl`** (delta **+1 line, +1 site**; the estimate was 10 to 20 lines). Counted by
+`python3 -I scripts/count-unsafe.py`. Nothing in proto/net, nothing outside
+`crates/mirrorwire-windows/src/sys/`.
+
+| File:line | Call | Why unavoidable | Invariant | Lines |
+|---|---|---|---|---|
+| `sys/input.rs:81` | `SendInput(&inputs, size_of::<INPUT>())` | `unsafe fn` in `windows` 0.62.2 (takes a raw pointer internally) | `inputs` is a live slice of fully initialised `INPUT` (union member matches `type`; union field writes are safe Rust), at most 8 events, `size` is `size_of::<INPUT>()`; the call copies and keeps no pointer | 1 |
+
+`GetSystemMetrics` is not used (the virtual desktop is computed from the monitor list), the
+`INPUT` structs are built with safe struct literals, no key-code lookup (a static table). Safe
+alternatives considered: `enigo` (rejected, section 9: duplicate `windows`, other platforms'
+backends, and we need the short-return count for the UIPI hint).
+
 ### 9.3 W1 start-up spike: PE imports (result)
 
 * **What the crate imports.** `windows` 0.62.2 declares every Win32 function with
@@ -732,7 +768,7 @@ the owner says so. Protocol 14 until P15.
 |---|---|---|---|---|
 | **W1** (about 2 to 3 sessions, 900 to 1400 LOC) | **Spike first:** PE-import assertion with a throwaway use of the newer Win32 imports (section 1.1) and an `IsSupported` print in CI. Then **WGC monitor capture + FFmpeg encode to an existing viewer**, mirror only: new crate `mirrorwire-windows` (`sys/` sites 1 to 5, neutral modules), `FrameSource` impl, `PRESENT_AVAILABLE` runtime gate and messages, `EncoderBackend` `Nvenc/Amf/Qsv/MediaFoundation` + Windows `Auto` order + FilmCraft in the zip, no-encoder GUI message, Extend disabled with the message, own monitor list, D15 report with the exact lines, README/docs. | new `crates/mirrorwire-windows/`; `media/src/source/mod.rs`; `media/src/encode/{config,mod,ffmpeg}.rs`; `app/src/gui/` and `presenter/`; `xtask` layers; `.github/workflows/build.yml` (flags, import check) | steps 1 to 5, the numbers (rule 1.7) | **No (14)** |
 | **W1b** (optional, about 1 session, 300 to 500 LOC) | GPU `ID3D11VideoProcessor` BGRA -> NV12 with BT.601 limited, only if W1 numbers or 4K say so | `mirrorwire-windows/src/sys/convert.rs` | latency before/after | No |
-| **W2** (about 1 session, 350 to 500 LOC) | **Input on protocol 14:** pointer move, left button, the four keys via `SendInput`; coordinate mapping (neutral, tested); UIPI hint message; DPI manifest if needed (section 5.3); `FrameSource::remote_input` channel on a dedicated thread (like `mirrorwire-input` on macOS) | `mirrorwire-windows` (`input.rs`, `coords.rs`), `app/src/presenter/`, `build.rs` | step 6 | **No (14)** |
+| **W2 (built 2026-12-04, not run on Windows)** (about 1 session, 350 to 500 LOC) | **Input on protocol 14:** pointer move, left button, the four keys via `SendInput`; coordinate mapping (neutral, tested); UIPI hint message; DPI manifest if needed (section 5.3); `FrameSource::remote_input` channel on a dedicated thread (like `mirrorwire-input` on macOS) | `mirrorwire-windows` (`input.rs`, `coords.rs`), `app/src/presenter/`, `build.rs` | step 6 | **No (14)** |
 | **P15** (shared milestone, **prioritised now, placed right after W2**; about 2 to 3 sessions across crates, the macOS plan's M3 minus the macOS part) | **Protocol 15 on Linux + Windows:** proto variants + tests, Linux presenter portal mapping, desktop viewer and Android viewer, `protocol.md`, `CHANGELOG.md`; the Windows mapping is W3. The macOS presenter ignores the variants until its own later milestone (D28). See the macOS plan M3 for the work list. | `crates/proto`, `crates/net`, `media/src/source/remote.rs`, viewers, docs | Linux part on the T480s | **YES: 14 -> 15** |
 | **W3** (about 1 session, after P15) | **Protocol 15 on Windows:** wheel, right/middle, arbitrary keys, per the shared wire design (section 6). The proto + Linux + viewers part is **not Windows work**; it is P15 (Q4 answered: now, Linux + Windows) | `mirrorwire-windows/input.rs`, `key_map.rs`; shared: `proto`, `net` tests, `media/source/remote.rs`, viewers, `protocol.md`, `CHANGELOG.md` | step 7 | No (15 from P15) |
 | **W4** (about 1.5 sessions, 450 to 700 LOC) | **Window capture + picker** (monitor/window list in the presenter UI, refresh, saved target, "window gone/minimised" message, input mapped to the window rectangle) | `mirrorwire-windows` (`windows.rs`, neutral picker model), `app/src/gui/`, settings | step 8 | No |

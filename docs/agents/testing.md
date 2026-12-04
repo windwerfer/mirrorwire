@@ -704,6 +704,15 @@ screen**, not logs. So:
   fixtures (rust-lld, `no_std`, raw-dylib: one importing `InjectSyntheticPointerInput` fails, one
   importing `GetDpiForMonitor` through the API set passes). What it cannot show: that the exe starts
   on a real old Windows (needs a machine) and any capture.
+- **Windows presenter input (W2):** `mirrorwire-windows` tests (Linux and Windows CI) cover the
+  event mapping (drag, stray release, forced release, the four keys with the extended flag), the
+  pointer target on a primary-only desktop and on a monitor left of/above the primary (negative
+  origin), edges 0 and 65535 staying inside the shared monitor, and every pixel of five desktop
+  sizes round-tripping under two readings of Windows' inverse mapping (floor and round; Microsoft
+  does not document which). 125%/150% scaling is not a parameter: the process is Per-Monitor-V2
+  aware (manifest), so rectangles and `SendInput` are physical pixels. Not covered without
+  Windows: `SendInput` itself, UIPI, the manifest taking effect; see HANDOFF for the hardware
+  steps (plan 11.3 step 6).
 - **macOS link check (`ci.yml`, job `macos-link`, both slices)**: builds a probe and the real app
   (gui + FilmCraft, no FFmpeg) on `macos-15` (arm64, min 11.0) and `macos-15-intel` (x86_64, min
   10.13) and runs `scripts/macos-link-check.sh`: ScreenCaptureKit must be `LC_LOAD_WEAK_DYLIB`

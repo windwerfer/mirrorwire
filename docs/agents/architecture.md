@@ -180,7 +180,20 @@ seam:** `plan::CaptureBackend` (only `Wgc`) and `capture::Backend` (`acquire`, `
 monitors, identity, coordinates and the readback are backend-neutral, so a DXGI Desktop Duplication
 backend (W8) adds a variant and an implementation without restructuring. Encoder: FFmpeg
 `h264_nvenc`, `h264_amf`, `h264_qsv`, `h264_mf`, `libopenh264`, then FilmCraft (`backend_order`).
-Mirror only; no input, no cursor metadata yet (W2, W5). The same exe runs as a viewer on Windows 10
+Mirror only; no cursor metadata yet (W5). **Input (W2, protocol 14 only):**
+`ScreenSource::remote_input` returns the sender of the `mirrorwire-input` thread (`input.rs`),
+fed by the presenter's `RemoteRoute` with `try_send` (a full channel drops input, so input cannot
+stall video or network). `input_map.rs` (neutral, tested) turns a pointer phase into
+`MOUSEEVENTF_MOVE|ABSOLUTE|VIRTUALDESK` events (left down/up flags on the same event, drag while
+held, button released on `PenMode(false)` and when the source closes) and a key into press+release
+(arrows with `KEYEVENTF_EXTENDEDKEY`); `coords` maps wire 0..65535 to the shared monitor's
+physical pixels and then to 0..65535 over the virtual desktop (union of the monitor list, looked
+up by monitor id every 500 ms, so a resolution change is followed and a missing monitor drops
+input with a window message). The single `SendInput` call is `sys/input.rs`. Fewer events
+accepted than sent (UIPI: an elevated foreground window) shows the orange "Hint: input may be
+blocked by a window running as administrator" line (`input_problem`); no `uiAccess`, no
+elevation. `crates/mirrorwire-app/windows/mirrorwire.manifest` (embedded by `build.rs` through
+`embed-resource`) makes every code path Per-Monitor-V2 DPI aware. The same exe runs as a viewer on Windows 10
 before 2004: the gate is decided at run time and `scripts/windows-import-check.py` asserts in CI
 that the exe statically imports nothing newer than Windows 10 1507. Plan:
 [windows-presenter-plan.md](windows-presenter-plan.md).
