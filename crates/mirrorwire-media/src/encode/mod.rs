@@ -65,7 +65,34 @@ fn no_encoder_message(failures: &[(EncoderBackend, String)]) -> String {
              org.freedesktop.Platform.ffmpeg-full extension. A working VA-API driver also works.",
         );
     }
+    if cfg!(windows) {
+        msg.push_str(
+            " Update your graphics driver (NVIDIA, AMD or Intel) so Windows offers a hardware \
+             H.264 encoder, or install the Media Feature Pack if this is a Windows N edition.",
+        );
+    }
     msg
+}
+
+/// Which operating system's `Auto` order applies. A plain value (not `cfg`) so the order is
+/// unit-tested on every platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Linux,
+    MacOs,
+    Windows,
+}
+
+impl Platform {
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Platform::MacOs
+        } else if cfg!(windows) {
+            Platform::Windows
+        } else {
+            Platform::Linux
+        }
+    }
 }
 
 /// The backends `Encoder::new` tries, in order.
@@ -73,15 +100,30 @@ fn no_encoder_message(failures: &[(EncoderBackend, String)]) -> String {
 /// On macOS `Auto` is VideoToolbox, then (when built in) the pure-Rust FilmCraft encoder: the
 /// static LGPL FFmpeg of the macOS release has no libx264, so listing X264 there could only
 /// ever fail (plan section 4.4). VideoToolbox itself retries with Apple's software encoder.
-/// Elsewhere `Auto` is VAAPI, then libx264. An explicit choice is tried alone.
+/// On Windows `Auto` is NVENC, AMF, Quick Sync, Media Foundation, libopenh264, then FilmCraft
+/// when built (D28; never VAAPI or libx264). Elsewhere `Auto` is VAAPI, then libx264. An
+/// explicit choice is tried alone.
 fn backend_order(
     wanted: EncoderBackend,
-    macos: bool,
+    platform: Platform,
     filmcraft_built: bool,
 ) -> Vec<EncoderBackend> {
     match wanted {
-        EncoderBackend::Auto if macos => {
+        EncoderBackend::Auto if platform == Platform::MacOs => {
             let mut v = vec![EncoderBackend::VideoToolbox];
+            if filmcraft_built {
+                v.push(EncoderBackend::Filmcraft);
+            }
+            v
+        }
+        EncoderBackend::Auto if platform == Platform::Windows => {
+            let mut v = vec![
+                EncoderBackend::Nvenc,
+                EncoderBackend::Amf,
+                EncoderBackend::Qsv,
+                EncoderBackend::MediaFoundation,
+                EncoderBackend::OpenH264,
+            ];
             if filmcraft_built {
                 v.push(EncoderBackend::Filmcraft);
             }
@@ -99,7 +141,7 @@ impl Encoder {
         }
         let order = backend_order(
             config.backend,
-            cfg!(target_os = "macos"),
+            Platform::current(),
             EncoderBackend::Filmcraft.compiled_in(),
         );
         let mut failures: Vec<(EncoderBackend, String)> = Vec::new();
@@ -259,24 +301,54 @@ mod tests {
     #[test]
     fn auto_on_macos_never_lists_x264_and_ends_with_filmcraft_when_built() {
         use EncoderBackend::*;
+        use Platform::MacOs;
         assert_eq!(
-            backend_order(Auto, true, true),
+            backend_order(Auto, MacOs, true),
             vec![VideoToolbox, Filmcraft]
         );
-        assert_eq!(backend_order(Auto, true, false), vec![VideoToolbox]);
+        assert_eq!(backend_order(Auto, MacOs, false), vec![VideoToolbox]);
         for built in [true, false] {
-            assert!(!backend_order(Auto, true, built).contains(&X264));
+            assert!(!backend_order(Auto, MacOs, built).contains(&X264));
         }
     }
 
     #[test]
     fn auto_elsewhere_and_explicit_choices_are_unchanged() {
         use EncoderBackend::*;
-        assert_eq!(backend_order(Auto, false, true), vec![Vaapi, X264]);
-        assert_eq!(backend_order(Auto, false, false), vec![Vaapi, X264]);
-        for b in [Vaapi, X264, VideoToolbox, Filmcraft] {
-            assert_eq!(backend_order(b, true, true), vec![b]);
-            assert_eq!(backend_order(b, false, false), vec![b]);
+        use Platform::{Linux, MacOs, Windows};
+        assert_eq!(backend_order(Auto, Linux, true), vec![Vaapi, X264]);
+        assert_eq!(backend_order(Auto, Linux, false), vec![Vaapi, X264]);
+        for b in [
+            Vaapi,
+            X264,
+            VideoToolbox,
+            Nvenc,
+            Amf,
+            Qsv,
+            MediaFoundation,
+            OpenH264,
+            Filmcraft,
+        ] {
+            for p in [Linux, MacOs, Windows] {
+                assert_eq!(backend_order(b, p, true), vec![b]);
+                assert_eq!(backend_order(b, p, false), vec![b]);
+            }
+        }
+    }
+
+    /// D28 / plan section 4.2: hardware first, `h264_mf` (hardware or Microsoft's own), then
+    /// Cisco's libopenh264 (its patent licence does not cover our build, so it stays last),
+    /// then FilmCraft when built. Never VAAPI or x264 on Windows (no libx264 in the LGPL build).
+    #[test]
+    fn auto_on_windows_is_nvenc_amf_qsv_mf_openh264_then_filmcraft() {
+        use EncoderBackend::*;
+        let hw = [Nvenc, Amf, Qsv, MediaFoundation, OpenH264];
+        let with = backend_order(Auto, Platform::Windows, true);
+        let without = backend_order(Auto, Platform::Windows, false);
+        assert_eq!(with, [&hw[..], &[Filmcraft]].concat());
+        assert_eq!(without, hw.to_vec());
+        for order in [with, without] {
+            assert!(!order.contains(&Vaapi) && !order.contains(&X264));
         }
     }
 

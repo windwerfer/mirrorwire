@@ -10,6 +10,15 @@ pub(super) fn effective_rc(backend: EncoderBackend, rc: RateControl) -> RateCont
         (_, RateControl::Auto) => RateControl::Cbr,
         (EncoderBackend::X264, RateControl::Icq) => RateControl::Cqp,
         (EncoderBackend::VideoToolbox, RateControl::Icq) => RateControl::Cqp,
+        // The Windows backends have no ICQ mode we rely on: constant QP is the closest.
+        (
+            EncoderBackend::Nvenc
+            | EncoderBackend::Amf
+            | EncoderBackend::Qsv
+            | EncoderBackend::MediaFoundation
+            | EncoderBackend::OpenH264,
+            RateControl::Icq,
+        ) => RateControl::Cqp,
         (_, other) => other,
     }
 }
@@ -56,6 +65,105 @@ pub(super) fn apply_rate_control(
     }
     let _ = backend;
     Ok(())
+}
+
+/// Low-latency options of the Windows FFmpeg backends (D28). Names and values come from FFmpeg's
+/// official codec documentation (https://ffmpeg.org/ffmpeg-codecs.html, read 2026-12-04) unless
+/// marked UNVERIFIED (not in the pages read: they are passed anyway and an encoder that does not
+/// know one fails to open, which falls through to the next backend in the Auto order, and the
+/// reason is shown in the window).
+///
+/// B-frames are off for every backend through `max_b_frames = 0` on the codec context
+/// (`open_with`); `AV_CODEC_FLAG_LOW_DELAY` is set there too. IDR on demand is the keyframe
+/// request of the pipeline (`picture::Type::I`); whether each encoder turns that into an IDR is
+/// only proven by the stream test on hardware (docs/agents/windows-presenter-plan.md 4.2).
+pub(super) fn apply_windows_opts(
+    opts: &mut Dictionary,
+    backend: EncoderBackend,
+    rc: RateControl,
+    config: &EncoderConfig,
+) {
+    let constant_qp = matches!(rc, RateControl::Cqp);
+    match backend {
+        EncoderBackend::Nvenc => {
+            // Documented: preset p1..p7 (p1 fastest), tune ull (ultra low latency), zerolatency
+            // ("no reordering delay"), forced-idr ("when forcing keyframes, force IDR frames"),
+            // rc constqp|vbr|cbr, rc-lookahead (0 = off), delay (frames of output delay).
+            opts.set("preset", "p1");
+            opts.set("tune", "ull");
+            opts.set("zerolatency", "1");
+            opts.set("forced-idr", "1");
+            opts.set("rc-lookahead", "0");
+            opts.set("delay", "0");
+            opts.set("profile", "high");
+            match rc {
+                RateControl::Cqp => {
+                    opts.set("rc", "constqp");
+                    opts.set("qp", &config.qp.to_string());
+                }
+                RateControl::Vbr => opts.set("rc", "vbr"),
+                _ => opts.set("rc", "cbr"),
+            }
+        }
+        EncoderBackend::Amf => {
+            // UNVERIFIED (the AMF section was not in the pages read): `usage` with the value
+            // `ultralowlatency`, `rc` (cqp|cbr|vbr_latency), `forced_idr`, `profile`.
+            opts.set("usage", "ultralowlatency");
+            opts.set("forced_idr", "1");
+            opts.set("profile", "high");
+            if constant_qp {
+                opts.set("rc", "cqp");
+                let qp = config.qp.to_string();
+                opts.set("qp_i", &qp);
+                opts.set("qp_p", &qp);
+            } else if rc == RateControl::Vbr {
+                opts.set("rc", "vbr_latency");
+            } else {
+                opts.set("rc", "cbr");
+            }
+        }
+        EncoderBackend::Qsv => {
+            // Documented: async_depth, forced_idr ("forcing I frames as IDR frames"), preset
+            // veryfast..veryslow. UNVERIFIED here: `look_ahead` (only named in the rate-control
+            // text of the page), `profile`.
+            opts.set("async_depth", "1");
+            opts.set("forced_idr", "1");
+            opts.set("preset", "veryfast");
+            opts.set("look_ahead", "0");
+            opts.set("profile", "high");
+        }
+        EncoderBackend::MediaFoundation => {
+            // Documented: rate_control (default|cbr|pc_vbr|u_vbr|quality|ld_vbr|g_vbr|gld_vbr),
+            // scenario (default|display_remoting|video_conference|...), quality 0-100 (-1 =
+            // default), hw_encoding (force hardware, default off, so Microsoft's own software
+            // encoder stays the last resort inside this backend). UNVERIFIED: that the keyframe
+            // request becomes an IDR, and the effect of `scenario` on latency.
+            opts.set("scenario", "display_remoting");
+            opts.set(
+                "rate_control",
+                if rc == RateControl::Vbr {
+                    "pc_vbr"
+                } else {
+                    "cbr"
+                },
+            );
+            if constant_qp {
+                // quality is 0-100, higher is better: QP 10..40 maps to about 100..0.
+                let q = 100u32.saturating_sub(config.qp.saturating_sub(10).min(30) * 100 / 30);
+                opts.set("rate_control", "quality");
+                opts.set("quality", &q.to_string());
+            }
+        }
+        EncoderBackend::OpenH264 => {
+            // Documented: profile ("main" enables CABAC), allow_skip_frames ("skipping frames
+            // to hit the target bitrate", off here so every frame in gives a packet out).
+            // UNVERIFIED: `rc_mode` values (bitrate) and that qp is honoured.
+            opts.set("profile", "main");
+            opts.set("allow_skip_frames", "0");
+            opts.set("rc_mode", "bitrate");
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn apply_vaapi_opts(

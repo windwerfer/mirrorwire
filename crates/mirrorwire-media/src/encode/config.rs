@@ -12,6 +12,16 @@ pub enum EncoderBackend {
     Vaapi,
     X264,
     VideoToolbox,
+    /// Windows: NVIDIA `h264_nvenc` (needs the NVIDIA driver).
+    Nvenc,
+    /// Windows: AMD `h264_amf` (needs the AMD driver).
+    Amf,
+    /// Windows: Intel Quick Sync `h264_qsv` (needs the Intel driver).
+    Qsv,
+    /// Windows: Media Foundation `h264_mf` (hardware MFT if a driver has one, else Microsoft's).
+    MediaFoundation,
+    /// Windows: Cisco `libopenh264` in the shipped FFmpeg; software, last FFmpeg fallback.
+    OpenH264,
     /// Pure-Rust FilmCraft encoder (cargo feature `filmcraft`), never picked by `Auto`.
     Filmcraft,
 }
@@ -24,9 +34,17 @@ impl std::str::FromStr for EncoderBackend {
             "vaapi" => Self::Vaapi,
             "x264" | "software" => Self::X264,
             "videotoolbox" => Self::VideoToolbox,
+            "nvenc" => Self::Nvenc,
+            "amf" => Self::Amf,
+            "qsv" => Self::Qsv,
+            "mf" | "mediafoundation" => Self::MediaFoundation,
+            "openh264" => Self::OpenH264,
             "filmcraft" => Self::Filmcraft,
             _ => {
-                bail!("unknown encoder backend {s:?} (auto, vaapi, x264, videotoolbox, filmcraft)")
+                bail!(
+                    "unknown encoder backend {s:?} (auto, vaapi, x264, videotoolbox, nvenc, amf, \
+                     qsv, mf, openh264, filmcraft)"
+                )
             }
         })
     }
@@ -39,6 +57,11 @@ impl EncoderBackend {
             Self::Vaapi => "vaapi",
             Self::X264 => "x264",
             Self::VideoToolbox => "videotoolbox",
+            Self::Nvenc => "nvenc",
+            Self::Amf => "amf",
+            Self::Qsv => "qsv",
+            Self::MediaFoundation => "mf",
+            Self::OpenH264 => "openh264",
             Self::Filmcraft => "filmcraft",
         }
     }
@@ -57,7 +80,18 @@ impl EncoderBackend {
         if cfg!(target_os = "macos") {
             v.push(Self::VideoToolbox);
         }
-        v.push(Self::X264);
+        if cfg!(windows) {
+            // Windows has no libx264 (D8) and no VAAPI: the FFmpeg backends of the Auto order.
+            v.extend([
+                Self::Nvenc,
+                Self::Amf,
+                Self::Qsv,
+                Self::MediaFoundation,
+                Self::OpenH264,
+            ]);
+        } else {
+            v.push(Self::X264);
+        }
         if Self::Filmcraft.compiled_in() {
             v.push(Self::Filmcraft);
         }
@@ -238,6 +272,11 @@ mod tests {
             EncoderBackend::Vaapi,
             EncoderBackend::X264,
             EncoderBackend::VideoToolbox,
+            EncoderBackend::Nvenc,
+            EncoderBackend::Amf,
+            EncoderBackend::Qsv,
+            EncoderBackend::MediaFoundation,
+            EncoderBackend::OpenH264,
             EncoderBackend::Filmcraft,
         ] {
             assert_eq!(b.as_str().parse::<EncoderBackend>().unwrap(), b);
@@ -246,15 +285,21 @@ mod tests {
             "SoftWare".parse::<EncoderBackend>().unwrap(),
             EncoderBackend::X264
         );
-        let err = "nvenc".parse::<EncoderBackend>().unwrap_err().to_string();
-        assert!(err.contains("nvenc") && err.contains("filmcraft"), "{err}");
+        let err = "nvdec".parse::<EncoderBackend>().unwrap_err().to_string();
+        assert!(err.contains("nvdec") && err.contains("filmcraft"), "{err}");
     }
 
     #[test]
     fn selectable_backends_start_with_auto_and_are_compiled_in() {
         let v = EncoderBackend::selectable();
         assert_eq!(v.first(), Some(&EncoderBackend::Auto));
-        assert!(v.contains(&EncoderBackend::X264));
+        // Windows has no libx264 (D8); it offers the FFmpeg hardware backends instead.
+        assert_eq!(
+            v.contains(&EncoderBackend::X264),
+            !cfg!(windows),
+            "x264 is offered everywhere but Windows"
+        );
+        assert_eq!(v.contains(&EncoderBackend::Nvenc), cfg!(windows));
         assert!(v.iter().all(|b| b.compiled_in()));
         assert_eq!(
             v.contains(&EncoderBackend::Filmcraft),

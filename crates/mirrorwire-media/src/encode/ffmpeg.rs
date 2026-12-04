@@ -8,7 +8,9 @@ use ffmpeg_next::{
 use mirrorwire_proto::clock::now_us;
 
 use super::path;
-use super::rc::{apply_rate_control, apply_vaapi_opts, describe_rc, effective_rc};
+use super::rc::{
+    apply_rate_control, apply_vaapi_opts, apply_windows_opts, describe_rc, effective_rc,
+};
 #[cfg(unix)]
 use super::vaapi::map_dmabuf;
 use super::vaapi::VaapiVpp;
@@ -206,6 +208,11 @@ impl FfmpegEncoder {
             EncoderBackend::Vaapi => ("h264_vaapi", Pixel::NV12),
             EncoderBackend::X264 => ("libx264", Pixel::YUV420P),
             EncoderBackend::VideoToolbox => ("h264_videotoolbox", Pixel::NV12),
+            EncoderBackend::Nvenc => ("h264_nvenc", Pixel::NV12),
+            EncoderBackend::Amf => ("h264_amf", Pixel::NV12),
+            EncoderBackend::Qsv => ("h264_qsv", Pixel::NV12),
+            EncoderBackend::MediaFoundation => ("h264_mf", Pixel::NV12),
+            EncoderBackend::OpenH264 => ("libopenh264", Pixel::YUV420P),
             EncoderBackend::Auto | EncoderBackend::Filmcraft => unreachable!(),
         };
         let codec = encoder::find_by_name(codec_name)
@@ -296,6 +303,15 @@ impl FfmpegEncoder {
                 if matches!(rc, RateControl::Cqp) {
                     opts.set("quality", &format_vt_quality(config.qp));
                 }
+                Upload::Software
+            }
+            EncoderBackend::Nvenc
+            | EncoderBackend::Amf
+            | EncoderBackend::Qsv
+            | EncoderBackend::MediaFoundation
+            | EncoderBackend::OpenH264 => {
+                enc.set_format(sw_format);
+                apply_windows_opts(&mut opts, backend, rc, config);
                 Upload::Software
             }
             EncoderBackend::Auto | EncoderBackend::Filmcraft => unreachable!(),
