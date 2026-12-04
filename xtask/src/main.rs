@@ -25,6 +25,11 @@ const LAYERS: &[(&str, &[&str])] = &[
         "mirrorwire-macos",
         &["mirrorwire-proto", "mirrorwire-media"],
     ),
+    // Windows capture (D28): same shape as macOS; the only `unsafe` is in `src/sys/`.
+    (
+        "mirrorwire-windows",
+        &["mirrorwire-proto", "mirrorwire-media"],
+    ),
     (
         "mirrorwire-app",
         &[
@@ -33,6 +38,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "mirrorwire-net",
             "mirrorwire-film",
             "mirrorwire-macos",
+            "mirrorwire-windows",
         ],
     ),
     (

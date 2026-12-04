@@ -2377,6 +2377,7 @@ dependencies = [
  "mirrorwire-media",
  "mirrorwire-net",
  "mirrorwire-proto",
+ "mirrorwire-windows",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -2467,6 +2468,19 @@ dependencies = [
  "reed-solomon-simd",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mirrorwire-windows"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "mirrorwire-media",
+ "mirrorwire-proto",
+ "tokio",
+ "tracing",
+ "windows",
 ]
 
 [[package]]

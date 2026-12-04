@@ -1,0 +1,39 @@
+//! Windows presenter pieces (decision D28, docs/agents/windows-presenter-plan.md).
+//!
+//! * Platform-neutral, safe, tested on every platform: `gate` (Windows build gate), `mode`
+//!   (Mirror only), `monitor` (monitor model and identity), `coords` (wire to virtual-desktop
+//!   pixels, DPI scale), `handoff` (texture copy arithmetic, size tracking) and `plan` (backend
+//!   choice and start plan).
+//! * `sys` (Windows only): the only module tree with `unsafe` (D15). Everything the `windows`
+//!   crate marks `unsafe` is called there, behind a safe API.
+//! * `capture` (Windows only): the backend seam (`capture::Backend`) and its one implementation,
+//!   Windows.Graphics.Capture (`capture::wgc`, safe code).
+//! * `screen` (Windows only): [`ScreenSource`], implementing
+//!   `mirrorwire_media::source::FrameSource`. Elsewhere a stub with the same API reports "not
+//!   Windows", so the app crate needs no `cfg` at the call sites.
+#![deny(unsafe_code)]
+
+pub mod coords;
+pub mod gate;
+pub mod handoff;
+pub mod mode;
+pub mod monitor;
+pub mod plan;
+
+pub use gate::{gate_for, Facts, PresentGate, WinVersion, MIN_BUILD};
+pub use monitor::{MonitorId, MonitorInfo};
+
+#[cfg(windows)]
+mod capture;
+#[cfg(windows)]
+mod screen;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod sys;
+#[cfg(windows)]
+pub use screen::{monitors, present_gate, ScreenOptions, ScreenSource};
+
+#[cfg(not(windows))]
+mod stub;
+#[cfg(not(windows))]
+pub use stub::{monitors, present_gate, ScreenOptions, ScreenSource};
