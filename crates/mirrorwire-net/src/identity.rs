@@ -97,4 +97,18 @@ mod tests {
         assert_eq!(a.fingerprint().len(), 64);
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    /// Pins the fingerprint format: lowercase hex SHA-256 (FIPS 180-4 test vectors), so a
+    /// hash-crate upgrade can never silently change pairings.
+    #[test]
+    fn fingerprint_is_known_sha256_hex() {
+        assert_eq!(
+            fingerprint(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            fingerprint(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
 }
