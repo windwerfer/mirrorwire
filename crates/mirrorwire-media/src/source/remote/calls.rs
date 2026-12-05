@@ -207,6 +207,18 @@ pub(in crate::source) async fn inject(
                 .await?;
             Ok(())
         }
+        RemoteInput::Text(text) => {
+            // `NotifyKeyboardKeysym`: one press and one release per character (the portal
+            // has no text call). Nothing stays held, so there is nothing for `ReleaseAll`.
+            for keysym in crate::keysym::keysyms(text.as_str()) {
+                for state in [KeyState::Pressed, KeyState::Released] {
+                    proxy
+                        .notify_keyboard_keysym(session, keysym, state, Default::default())
+                        .await?;
+                }
+            }
+            Ok(())
+        }
         RemoteInput::Scroll { dx, dy } => {
             // Whole notches only (`NotifyPointerAxisDiscrete`, positive = down / right like
             // the wire); the rest waits in the accumulator.

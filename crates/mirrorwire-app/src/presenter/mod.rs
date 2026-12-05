@@ -610,7 +610,9 @@ impl RemoteRoute {
                                 continue;
                             }
                         }
-                        RemoteInput::Key { .. } | RemoteInput::ReleaseAll => {}
+                        RemoteInput::Key { .. }
+                        | RemoteInput::Text(_)
+                        | RemoteInput::ReleaseAll => {}
                     }
                     #[cfg(target_os = "linux")]
                     let input = {

@@ -15,6 +15,7 @@ pub mod frame;
 #[cfg(feature = "ffmpeg")]
 #[allow(unsafe_code)]
 mod hw;
+pub mod keysym;
 pub mod pattern;
 pub mod pipeline;
 pub mod source;
