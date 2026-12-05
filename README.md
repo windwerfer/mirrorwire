@@ -37,7 +37,11 @@ for a virtual monitor, if it offers one.
 
 Turn the viewer's pen, finger or mouse into the presenter's pointer, optionally with pen
 pressure for drawing programs (Linux presenter). **Pen only** ignores fingers and palms. A
-no-video **Wacom pen** mode and a slide remote (Previous / Next) are included.
+no-video **Wacom pen** mode and a slide remote (Previous / Next) are included. With **Pen** on, the
+desktop viewer also sends the **wheel/touchpad scroll, right and middle clicks and the keyboard**
+(any key, layout independent) to a Linux presenter (protocol 15; Windows and macOS presenters map
+them in later steps; the Android keyboard and gestures follow). Typed text from an IME and keys
+the desktop grabs (Super, Alt+Tab) are not forwarded.
 
 </td>
 <td width="33%" valign="top">

@@ -31,14 +31,15 @@ followed by a JSON body (`serde`, `tag = "type"`, `snake_case`). Bodies over
 
 | `type` | Direction | Fields |
 |---|---|---|
-| `hello` | viewer → presenter | `protocol` (u32, must equal `PROTOCOL_VERSION`, currently **14**; read first, §4), `name`, `pairing_code` (string or null), `display` (`{width, height, scale_milli}`: the viewer's screen in physical pixels and its scale factor ×1000, protocol 8; the presenter keeps it only if both sides are 1..=16384 and the scale is 0.25–8, and Extend mode sizes its virtual monitor from it) |
+| `hello` | viewer → presenter | `protocol` (u32, must equal `PROTOCOL_VERSION`, currently **15**; read first, §4), `name`, `pairing_code` (string or null), `display` (`{width, height, scale_milli}`: the viewer's screen in physical pixels and its scale factor ×1000, protocol 8; the presenter keeps it only if both sides are 1..=16384 and the scale is 0.25–8, and Extend mode sizes its virtual monitor from it) |
 | `rejected` | presenter → viewer | `reason` (shown to the user) |
 | `stream_info` | presenter → viewer | `width`, `height`, `fps`, `codec`, `encoder`, `bitrate_kbps`, `intra_refresh`, `cursor` (`separate` = §3a, `embedded` = in the video, `hidden`), `fec` (the presenter's FEC setting `off`/`auto`/`20%`, for display). Sent after `hello`, and **again** whenever it changes |
 | `request_keyframe` | viewer → presenter | `reason`. The presenter forces at most one keyframe per 2 × RTT (250 ms–1 s) per viewer and ignores requests in between. The viewer asks at once, then backs off 250 ms, 500 ms, 1 s, 1 s … until a keyframe arrives (`KeyframeBackoff`), so a lost keyframe is still replaced without a request storm; frames that arrive while it waits are still counted in `link_report`. The encoder drops a request that arrives when the previous frame sent was already an IDR (`Controls::take_keyframe_request`: no forced IDR directly after an IDR) |
 | `link_report` | viewer → presenter | `loss_permille`, `packets`, `recovered`, `unrecoverable`, `rx_kbps` (u32) and `window_ms` (u32) over the last ~0.5 s (`rx_kbps` = wire rate of video packets that arrived, first transmissions only, parity and headers included; `window_ms` = the window's length; §3b), and `queue`: `{mean_us, max_us, trend_us_per_s}` (u32, u32, i32), the one-way queueing delay of the window's frames (mean, max) and its least-squares slope (§3c), or null when no frame arrived. Not sent for a window without packets |
 | `bottleneck` | viewer → presenter | `stage` (`none`/`network`/`viewer`/`driver`), `rating` (`good`/`ok`/`weak`): the viewer's coarse bottleneck verdict (architecture.md, Bottleneck line), sent when it changes (protocol 7). The presenter window shows it as `viewer sees: …` after the bitrate line; it never feeds rate control |
-| `remote_key` | viewer → presenter | `key` (`next`/`previous`/`space`/`escape`): one tap of a presenter-remote button (protocol 9). A closed set, never raw key codes. The presenter taps the key (Right, Left, Space, Escape) through the RemoteDesktop portal, at most 10 taps/s, and ignores the rest; no reply. A presenter without a granted portal session drops it and shows why in its window |
-| `pointer` | viewer → presenter | `phase` (`down`/`move`/`up`), `x`, `y` (u16, 0..65535 inside the picture, 0 = left/top), `pressure` (u16 0..65535 from the viewer's pen/touch sensor, or `null` when the device reports none, e.g. a mouse; required, protocol 11): pen/finger as an absolute pointer (protocol 10). `down` presses and `up` releases the left button, `move` only moves: the viewers also send it while the pen hovers with the tip up (pressure `0`, no button), so the presenter's cursor follows a pen in proximity; there is no separate hover-exit message, the cursor stays where the pen left. Reliable control stream; the viewer coalesces moves to ~60/s, the presenter allows 120 moves/s and 40 downs/s (ups always) and maps the position onto the captured monitor through the RemoteDesktop portal (which ignores `pressure`; the portal has no pen device), or, when the presenter's opt-in "Enable pen pressure" is on (Linux, D26), onto a virtual uinput pen with `ABS_PRESSURE` (`null` = full pressure). Out-of-range or unknown values and a missing `pressure` fail to parse and are dropped; no reply |
+| `key` | viewer → presenter | `phase` (`down`/`up`), `usage` (u8): one physical key went down or up (protocol 15; it replaces the closed four-key `remote_key` of protocols 9 to 14). `usage` is the key's USB HID usage on the Keyboard/Keypad page (§2a); modifiers are keys. One `down` per press (no auto-repeat: the presenter's desktop repeats a held key), `up` on release. The presenter accepts only the §2a set, at most 60 presses/s and 16 keys held, never refuses an `up`, and releases whatever the viewer still holds when it disconnects. Unaccepted usages are dropped, counted and logged; no reply |
+| `scroll` | viewer → presenter | `dx`, `dy` (i16, both required; protocol 15): scroll units, 120 = one wheel notch, **positive = down / right** (content moves up / left; the portal's and the web's sign). Applied at the presenter's pointer. Each axis is clamped to ±1200 (ten notches) per message, an all-zero scroll is dropped, 60 messages/s. See §2a for how each presenter turns units into scrolling |
+| `pointer` | viewer → presenter | `phase` (`down`/`move`/`up`), `button` (`left`/`right`/`middle`, required, protocol 15: the button a `down`/`up` presses; `move` carries `left` and the presenter ignores it there), `x`, `y` (u16, 0..65535 inside the picture, 0 = left/top), `pressure` (u16 0..65535 from the viewer's pen/touch sensor, or `null` when the device reports none, e.g. a mouse; required, protocol 11): pen/finger as an absolute pointer (protocol 10). `down` presses and `up` releases `button`, `move` only moves (a drag follows the buttons that are held): the viewers also send it while the pen hovers with the tip up (pressure `0`, no button), so the presenter's cursor follows a pen in proximity; there is no separate hover-exit message, the cursor stays where the pen left. Reliable control stream; the viewer coalesces moves to ~60/s, the presenter allows 120 moves/s and 40 downs/s (ups always) and maps the position onto the captured monitor through the RemoteDesktop portal (which ignores `pressure`; the portal has no pen device), or, when the presenter's opt-in "Enable pen pressure" is on (Linux, D26), onto a virtual uinput pen with `ABS_PRESSURE` (`null` = full pressure). Out-of-range or unknown values and a missing `pressure` fail to parse and are dropped; no reply |
 | `pen_mode` | viewer → presenter | `on` (bool, required; protocol 12): the viewer's Pen button changed (also its "Wacom pen" mode). On `true` a presenter whose capture runs without input reopens it as one RemoteDesktop session with keyboard + pointer, so the desktop's permission dialog appears now, not at presenter start; strokes are dropped until that session is in place. The viewer sends it again to every new session whose Pen is still on (after a reconnect; `mirrorwire_net::choices::ChoiceSync`, shared by both viewers, also re-sends `video_paused` and `min_bitrate`; a new presenter session starts at video on, automatic bitrate, pen off, so only differences are sent), so the new presenter asks its desktop for pointer permission again at once. A `pointer` from a viewer that never sent `pen_mode` still counts as `true` (safety net). `false` changes nothing on the presenter (the permission stays for the run). Rate limited to 10/s with its own budget; no reply |
 | `video_paused` | viewer → presenter | `paused` (bool, required; protocol 12): the viewer shows no video ("Wacom pen" or "PowerPoint remote only" mode). While `true` the presenter skips encoding and sending (as with no viewer); `false` resumes with a keyframe (keyframe gate). A state, not an event: only changes count, no rate limit. Every new connection starts with `false`; the viewer sends its state again after connecting. No reply |
 | `min_bitrate` | viewer → presenter | `kbps` (u32, required; protocol 13): the lowest total budget the adaptive bitrate may cut to (the viewer's ☰ "Minimum bitrate" slider); `0` = automatic (the built-in 3 Mbit/s floor). The presenter raises its floor to `max(3 Mbit/s, kbps)`, clamped to its bitrate setting (the ceiling), so a hostile value can only ask for the presenter's own setting; raising it lifts the budget at once, lowering it leaves the budget for the controller. No effect while the adaptive bitrate is off. A state, not an event: only changes are logged, no rate limit. Every new connection starts at `0`; the viewer sends its value again after connecting. No reply |
@@ -47,6 +48,62 @@ followed by a JSON body (`serde`, `tag = "type"`, `snake_case`). Bodies over
 
 Every field is required (a missing or mistyped one is a parse error that closes the session);
 unknown fields are ignored. Any change to a message bumps `PROTOCOL_VERSION` (§4).
+
+## 2a. Remote input (protocol 15, decisions.md D29)
+
+What a paired viewer can do on the presenter: move the pointer and press `left`/`right`/`middle`
+(`pointer`), scroll (`scroll`) and press any physical key (`key`). It is the same trust as before
+(a paired viewer already drove a mouse), made bigger on purpose; the limits below keep a stuck or
+hostile viewer bounded, and every input still needs the desktop's own permission dialog
+(RemoteDesktop portal) on Linux, Accessibility on macOS, and nothing special on Windows.
+
+**Key identity: USB HID usage, Keyboard/Keypad page 0x07** (HID Usage Tables). A usage names a
+key's *position* ("the key a US keyboard labels Z"), not a character or a platform code. Reasons:
+the viewer's operating system layout does not matter (the presenter's own layout decides the
+character, exactly as if the user sat at the presenter's keyboard, so a German presenter gets `y`
+and umlauts from the German keys, and shortcuts like Ctrl+C stay on the same physical key);
+Linux evdev codes, Windows scan codes and macOS virtual keycodes are all pure table lookups from
+it (Linux: `remote/keymap.rs`); modifiers need no extra field, they are keys. **Accepted
+(`mirrorwire_proto::input::HidKey`): `0x04..=0x65`** (letters, digits, Enter, Esc, Backspace,
+Tab, Space, punctuation, F1 to F12, PrintScreen, ScrollLock, Pause, Insert/Home/PageUp/Delete/End/
+PageDown, arrows, NumLock, the keypad, the ISO `<>|` key `0x64`, Menu `0x65`) **and
+`0xE0..=0xE7`** (Left/Right Ctrl, Shift, Alt, GUI). Everything else (0 to 3, Power `0x66`, F13 to
+F24, international/language keys, locking keys, the consumer page: media and volume keys) is
+refused; the set can grow with a protocol bump. A shortcut is Ctrl down, T down, T up, Ctrl up;
+the presenter's `down` list is the held state.
+
+*Rejected:* keysyms or characters (the Linux portal has `NotifyKeyboardKeysym`, but a character
+needs the presenter to find a key that produces it, which breaks modifiers, shortcuts and the
+user's layout, and macOS and Windows have no keysym); raw platform codes (each viewer would
+need to know the presenter's OS); a separate `modifiers` bitmask (can disagree with the key
+events and cannot express "Shift held while the pointer clicks"); a text message for typed
+characters (see below, a later bump if needed).
+
+**Not carried:** typed text. An IME, a dead key or a soft keyboard that produces characters
+without physical keys (Android's keyboard) cannot be expressed; only the physical keys that
+make them can. A `text` message is the planned answer for the Android soft keyboard (P15b); it
+would be protocol 16. The desktop viewer does not forward keys the compositor grabs (Super,
+Alt+Tab, the media keys, Ctrl+Alt+Del); keypad keys other than `+` arrive as the main block's
+digits (egui folds them).
+
+**Scroll unit.** `scroll` is in 1/120 of a wheel notch (Windows' `WHEEL_DELTA`, Linux's
+high-resolution wheel, the web): a wheel notch is 120, a touchpad sends smaller amounts. The
+viewers turn lines (40 units each) and points (3 units each) into units and keep the fraction
+(`ScrollSampler`). Presenters: **Linux** `NotifyPointerAxisDiscrete` with whole notches, the
+rest waits in a per-axis accumulator that is dropped when the direction reverses
+(`NotchAccumulator`; smooth touchpad scrolling therefore moves in notches); **Windows** (W3)
+`MOUSEEVENTF_WHEEL`/`HWHEEL` with the same unit and the sign flipped; **macOS** (later) pixels or
+lines. Sign on the Linux portal call (positive = down/right, as `wl_pointer.axis`) is documented
+by the spec but **not verified on real hardware yet** (HANDOFF).
+
+**Bounds and rate limits (rule 1.9)**, `mirrorwire-net` `InputGate`, on the control reader:
+60 key presses/s, 60 scroll messages/s, 120 pointer moves/s, 40 pointer presses/s (any button),
+16 keys held, scroll ±1200 per axis and message, usage validated; releases are never refused.
+**Disconnect:** if the viewer leaves (or its connection dies) holding a key or button, the net
+layer sends `RemoteInput::ReleaseAll` to the injector, which releases exactly what it pressed
+(not a key the user holds on the real keyboard), also before a session is reopened or closed.
+A release that does not fit the injector's bounded channel is kept and delivered later as a
+release of everything. The desktop viewer releases its keys on focus loss and when Pen goes off.
 
 ## 3. Video datagrams
 

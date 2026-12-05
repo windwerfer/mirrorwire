@@ -198,6 +198,20 @@ before 2004: the gate is decided at run time and `scripts/windows-import-check.p
 that the exe statically imports nothing newer than Windows 10 1507. Plan:
 [windows-presenter-plan.md](windows-presenter-plan.md).
 
+**Remote input, protocol 15 (shared, D29).** `Control::{Key, Scroll, Pointer{button}}` arrive on
+the presenter's control reader (`transport/presenter.rs`), pass `InputGate` (`transport/input_gate.rs`:
+usage validation, key/scroll rate limits, the held-key cap and the held set) and `InputForward`
+(never waits; a release that does not fit becomes a pending `ReleaseAll`), and reach the app's
+`RemoteRoute` as `RemoteInput::{Key, Scroll, Pointer, ReleaseAll, PenMode}`. When the control
+loop ends with something held the net layer queues `ReleaseAll`. **Linux:** `media/source/remote/`
+(`keymap.rs`: HID usage to evdev; `calls.rs`: `NotifyKeyboardKeycode`, `NotifyPointerAxisDiscrete`
+via `NotchAccumulator`, `NotifyPointerButton`; `Held` per session releases exactly what it
+pressed), the same code for the separate injector (`remote.rs`) and the combined capture session
+(`portal.rs`); the opt-in uinput pen keeps only the left button (`pen::PenRouter`). **Desktop
+viewer:** `gui/remote_input.rs` turns egui events into the messages while Pen is on (physical key
+table, `ScrollSampler`, right/middle press/release, release on focus loss). Windows and macOS map
+the four slide keys from their HID usage and ignore and log the rest until their own steps.
+
 **macOS presenter input (M2, protocol 14 only).** `ScreenSource::remote_input` returns the
 sender of the `mirrorwire-input` thread (`input.rs`), which the presenter's `RemoteRoute` feeds
 with `try_send` (a full channel drops input, so input cannot stall video or the network). The

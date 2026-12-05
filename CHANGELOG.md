@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Changed (BREAKING: protocol 14 -> 15)
+- **Protocol 15: presenter, desktop viewer and Android APK must be updated together** (a peer with
+  another version is rejected with an "update both devices" message; no compatibility, D6). New
+  input messages: `key` (any physical key by USB HID usage, modifiers are keys), `scroll`
+  (1/120-notch units, both axes), and `pointer` gains a required `button` (left, right, middle).
+  The closed four-key `remote_key` message is gone. Limits: 60 key presses/s, 16 keys held, 60
+  scrolls/s, scroll clamped to ten notches, and whatever a viewer still holds down is released when
+  it disconnects. Decision D29, wire design in `docs/agents/protocol.md` 2a.
+- **Linux presenter:** scroll (vertical and horizontal), right and middle click and every key now
+  work through the RemoteDesktop portal (`NotifyKeyboardKeycode`, `NotifyPointerAxisDiscrete`,
+  `NotifyPointerButton`); no uinput, no new permission. **Desktop viewer:** with Pen on it sends
+  keys, scroll and right/middle clicks; its own one-key shortcuts (F, S, 1, R, Esc) are off while
+  Pen is on. The Windows and macOS presenters keep the pointer, left button and four keys and
+  ignore (and log) the new inputs until their own steps; the Android viewer keeps the pointer and
+  the four PowerPoint buttons (gestures and soft keyboard are a later step). F-Droid
+  reproducibility must be rechecked at the next release (the APK code changed).
+
 ### Added
 - **Windows presenter, first step (W1, decision D28; built, NOT tested on real Windows hardware).**
   The Windows app can present a monitor on **Windows 10 version 2004 (build 19041) or newer**:

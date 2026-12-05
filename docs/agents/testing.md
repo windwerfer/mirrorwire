@@ -704,6 +704,17 @@ screen**, not logs. So:
   fixtures (rust-lld, `no_std`, raw-dylib: one importing `InjectSyntheticPointerInput` fails, one
   importing `GetDpiForMonitor` through the API set passes). What it cannot show: that the exe starts
   on a real old Windows (needs a machine) and any capture.
+- **Remote input, protocol 15 (P15 part A):** `mirrorwire-proto` (`input.rs`: accepted key set,
+  `ScrollSampler`, `NotchAccumulator`; `control.rs`: wire pins and bad-input rejection for `key`,
+  `scroll`, `pointer.button`), `mirrorwire-net` (`input_gate.rs` unit tests; loopback tests: key
+  flood cut to the limit with every release delivered, Power usage dropped, scroll clamped and
+  empty scroll dropped, `ReleaseAll` after a viewer disappears holding Ctrl, a full channel keeps
+  a dropped key release), `mirrorwire-media` (`remote/keymap.rs`: every accepted key mapped,
+  kernel code spot checks including Y/Z; `remote.rs` policy), `mirrorwire-app` (`gui/remote_input.rs`,
+  `pen::PenRouter`). The portal calls themselves (`remote/calls.rs`, `portal.rs`) need a portal
+  and PipeWire: on a box without PipeWire dev libs they are type-checked and `remote.rs` tested in
+  a scratch crate with `ashpd` only (a symlinked copy of `remote.rs` + `remote/`); real hardware
+  steps are in HANDOFF.
 - **Windows presenter input (W2):** `mirrorwire-windows` tests (Linux and Windows CI) cover the
   event mapping (drag, stray release, forced release, the four keys with the extended flag), the
   pointer target on a primary-only desktop and on a monitor left of/above the primary (negative

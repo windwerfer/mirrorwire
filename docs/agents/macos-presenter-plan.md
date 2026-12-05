@@ -269,6 +269,8 @@ per axis over the mirrored picture), `PenMode(bool)`. Mapping to macOS:
 | right/middle | `rightMouse*` / `otherMouse*` | **M3 (protocol 15)** |
 | arbitrary keys | `keyDown` / `keyUp` | **M3 (protocol 15)**; key identity on the wire (a keysym or a layout-independent code) is decided in M3 and written to `protocol.md`; modifiers and text input to be designed there |
 
+> **Update 2026-12-05:** protocol 15 exists (D29, protocol.md 2a: key = USB HID usage, scroll in 1/120 notches, `pointer.button`). The macOS presenter currently maps only the four slide keys from their HID usage and ignores and logs the rest; the HID usage to `kVK_*` table, `scrollWheel` and `rightMouse*/otherMouse*` events are this plan's M3 (Linux part already done by P15).
+
 Scroll, a right/middle button and arbitrary keys are a wire change (new `RemoteInput` variants
 and viewer capture): **owner decision 2026-12-03 (D27): protocol 15, on Linux and macOS
 together, as its own milestone M3.** M2 ships only what protocol 14 carries.
