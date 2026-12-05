@@ -464,6 +464,18 @@ async fn handle_viewer(incoming: quinn::Incoming, shared: Arc<SessionShared>) ->
                         }
                     }
                 }
+                Control::Text { text } => {
+                    if let Some(tx) = &shared.remote_keys {
+                        if let Some(typed) = input_gate.text(&text, Instant::now()) {
+                            input_forward.forward(tx, RemoteInput::Text(typed));
+                        } else if input_gate.refused.is_power_of_two() {
+                            tracing::warn!(
+                                "viewer {name}: typed text refused (not allowed, too long or too fast; {} so far)",
+                                input_gate.refused
+                            );
+                        }
+                    }
+                }
                 Control::Pointer {
                     phase,
                     button,

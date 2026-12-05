@@ -4,7 +4,7 @@
 //! down for ever or press unbounded keys (AGENTS.md rule 1.9).
 
 use mirrorwire_proto::control::PointerPhase;
-use mirrorwire_proto::input::{HidKey, KeyPhase, PointerButton, MAX_HELD_KEYS};
+use mirrorwire_proto::input::{HidKey, KeyPhase, PointerButton, TypedText, MAX_HELD_KEYS};
 use std::time::{Duration, Instant};
 
 /// A budget per second, counted in one-second windows.
@@ -37,6 +37,9 @@ impl Window {
 pub struct InputGate {
     key_downs: Window,
     scrolls: Window,
+    texts: Window,
+    /// Characters accepted in the current `texts` window.
+    text_chars: u32,
     held_keys: Vec<HidKey>,
     held_buttons: Vec<PointerButton>,
     /// Refused or invalid events, for the log line.
@@ -48,6 +51,11 @@ impl InputGate {
     pub const KEY_DOWNS_PER_SECOND: u32 = 60;
     /// Scroll messages per second (the viewer sends at most about 60).
     pub const SCROLLS_PER_SECOND: u32 = 60;
+    /// `text` messages per second (protocol 16): a soft keyboard sends one per word or tap.
+    pub const TEXTS_PER_SECOND: u32 = 20;
+    /// Typed characters per second over all `text` messages (fast typing is about 15; a
+    /// swiped word or a paste arrives at once, so the budget is a few messages' worth).
+    pub const TEXT_CHARS_PER_SECOND: u32 = 256;
 
     /// A key event from the wire. `None`: drop it (unknown usage, too many keys held, rate
     /// exceeded); `Some` is the validated key.
@@ -85,6 +93,31 @@ impl InputGate {
             self.refused += 1;
         }
         ok
+    }
+
+    /// A `text` message from the wire (protocol 16). `None`: drop it (empty, too long, a
+    /// character that is not allowed, or over the per-second message or character budget);
+    /// the budget is only spent by messages that pass the content checks.
+    pub fn text(&mut self, text: &str, now: Instant) -> Option<TypedText> {
+        let Some(typed) = TypedText::new(text) else {
+            self.refused += 1;
+            return None;
+        };
+        if !self.texts.take(now, Self::TEXTS_PER_SECOND) {
+            self.refused += 1;
+            return None;
+        }
+        // `take` restarts the window; its count of one marks the first message of a second.
+        if self.texts.count == 1 {
+            self.text_chars = 0;
+        }
+        let chars = typed.chars() as u32;
+        if self.text_chars.saturating_add(chars) > Self::TEXT_CHARS_PER_SECOND {
+            self.refused += 1;
+            return None;
+        }
+        self.text_chars += chars;
+        Some(typed)
     }
 
     /// Note a pointer button edge that passed the pointer gate.
@@ -194,5 +227,27 @@ mod tests {
         assert!(g.anything_held());
         g.button(PointerPhase::Up, PointerButton::Right);
         assert!(!g.anything_held());
+    }
+
+    #[test]
+    fn text_is_validated_and_rate_limited_by_messages_and_characters() {
+        let mut g = InputGate::default();
+        let t0 = Instant::now();
+        for bad in ["", "a\0", "\x1b[0m", &"x".repeat(65)] {
+            assert!(g.text(bad, t0).is_none(), "{bad:?}");
+        }
+        assert_eq!(g.refused, 4);
+        // Bad messages do not use up the budget.
+        let ok = (0..500).filter(|_| g.text("ä", t0).is_some()).count();
+        assert_eq!(ok, InputGate::TEXTS_PER_SECOND as usize);
+        assert!(g.text("ä", t0 + Duration::from_millis(1001)).is_some());
+        // Character budget: full 64-character messages stop after 256 characters.
+        let full = "a".repeat(64);
+        let t1 = t0 + Duration::from_secs(5);
+        let ok = (0..10).filter(|_| g.text(&full, t1).is_some()).count();
+        assert_eq!(ok, 4);
+        assert!(g.text("a", t1).is_none());
+        assert!(g.text(&full, t1 + Duration::from_millis(1001)).is_some());
+        assert!(!g.anything_held(), "text holds nothing");
     }
 }

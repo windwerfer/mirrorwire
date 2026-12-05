@@ -32,7 +32,7 @@ pub struct ViewerSession {
     /// Cursor sent as coordinates: latest position and cached images.
     pub cursor: Arc<Mutex<ViewerCursor>>,
     pub clock: Arc<Mutex<ClockSync>>,
-    control: mpsc::UnboundedSender<Control>,
+    pub(super) control: mpsc::UnboundedSender<Control>,
     _endpoint: Endpoint,
 }
 
@@ -188,6 +188,15 @@ impl ViewerSession {
     /// Scroll (`scroll`, protocol 15), 120 units per wheel notch, positive = down/right.
     pub fn send_scroll(&self, dx: i16, dy: i16) {
         let _ = self.control.send(Control::Scroll { dx, dy });
+    }
+
+    /// Typed characters (`text`, protocol 16): sanitised and cut into messages of at most
+    /// `MAX_TEXT_CHARS` characters (`chunk_text`); control characters the presenter would
+    /// refuse are dropped here. Editing keys go through [`Self::send_key`], not here.
+    pub fn send_text(&self, text: &str) {
+        for part in mirrorwire_proto::input::chunk_text(text) {
+            let _ = self.control.send(Control::Text { text: part });
+        }
     }
 
     /// Pen/finger/mouse as an absolute pointer on the presenter (`pointer`, protocol 15);

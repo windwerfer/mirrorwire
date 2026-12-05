@@ -903,6 +903,46 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn typed_text_reaches_the_presenter_validated_and_bounded() {
+        use mirrorwire_proto::control::RemoteInput;
+        use mirrorwire_proto::input::{TypedText, MAX_TEXT_CHARS};
+        let dir = std::env::temp_dir().join(format!("mirrorwire-text-{}", std::process::id()));
+        let (tx, mut rx) = mpsc::channel(64);
+        let (presenter, id) = test_presenter_with(&dir, FecMode::Off, Some(tx));
+        let viewer = ViewerSession::connect_traced(
+            &Identity::generate().unwrap(),
+            &target_of(&presenter, &id),
+            "t",
+            test_display(),
+            &ConnectTrace::new(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        viewer.send_text("Grüße 😀");
+        // A hostile viewer bypassing `send_text`: escape sequence, over-long message.
+        for bad in ["\x1b[2J".to_string(), "a".repeat(MAX_TEXT_CHARS + 1)] {
+            let _ = viewer
+                .control
+                .send(mirrorwire_proto::control::Control::Text { text: bad });
+        }
+        viewer.send_text("ok");
+        assert_eq!(
+            next(&mut rx).await,
+            Some(RemoteInput::Text(TypedText::new("Grüße 😀").unwrap()))
+        );
+        assert_eq!(
+            next(&mut rx).await,
+            Some(RemoteInput::Text(TypedText::new("ok").unwrap())),
+            "the refused messages never reach the injector"
+        );
+        // Text holds nothing: leaving releases nothing.
+        viewer.close();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_presenter_learns_the_viewer_display_from_hello() {
         let dir = std::env::temp_dir().join(format!("mirrorwire-disp-{}", std::process::id()));
         let (presenter, id) = test_presenter(&dir, FecMode::Off);
