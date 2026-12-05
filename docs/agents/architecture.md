@@ -209,8 +209,10 @@ via `NotchAccumulator`, `NotifyPointerButton`; `Held` per session releases exact
 pressed), the same code for the separate injector (`remote.rs`) and the combined capture session
 (`portal.rs`); the opt-in uinput pen keeps only the left button (`pen::PenRouter`). **Desktop
 viewer:** `gui/remote_input.rs` turns egui events into the messages while Pen is on (physical key
-table, `ScrollSampler`, right/middle press/release, release on focus loss). Windows and macOS map
-the four slide keys from their HID usage and ignore and log the rest until their own steps.
+table, `ScrollSampler`, right/middle press/release, release on focus loss). macOS maps
+the four slide keys from their HID usage and ignores and logs the rest until its own step.
+Windows (W3) maps everything: `key_map.rs` HID usage -> scan code, `input_map.rs` held keys and
+buttons, wheel notches; one `SendInput` site.
 
 **macOS presenter input (M2, protocol 14 only).** `ScreenSource::remote_input` returns the
 sender of the `mirrorwire-input` thread (`input.rs`), which the presenter's `RemoteRoute` feeds

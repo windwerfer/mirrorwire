@@ -14,8 +14,12 @@
   work through the RemoteDesktop portal (`NotifyKeyboardKeycode`, `NotifyPointerAxisDiscrete`,
   `NotifyPointerButton`); no uinput, no new permission. **Desktop viewer:** with Pen on it sends
   keys, scroll and right/middle clicks; its own one-key shortcuts (F, S, 1, R, Esc) are off while
-  Pen is on. The Windows and macOS presenters keep the pointer, left button and four keys and
-  ignore (and log) the new inputs until their own steps; the Android viewer keeps the pointer and
+  Pen is on. The macOS presenter keeps the pointer, left button and four keys and
+  ignores (and logs) the new inputs until its own step; the **Windows presenter maps all of it
+  (W3)**: scroll as wheel notches (vertical and horizontal), right and middle button, every key
+  by scan code (so the Windows layout decides the character; Pause and Num Lock by virtual key),
+  and nothing stays pressed when the viewer leaves or Pen is switched off (not yet run on Windows
+  hardware); the Android viewer keeps the pointer and
   the four PowerPoint buttons (gestures and soft keyboard are a later step). F-Droid
   reproducibility must be rechecked at the next release (the APK code changed).
 

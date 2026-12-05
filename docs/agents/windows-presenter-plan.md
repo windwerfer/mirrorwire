@@ -656,6 +656,16 @@ object lives on the one capture thread that creates it (`screen.rs`), the `windo
 alternatives considered: `enigo` (rejected, section 9: duplicate `windows`, other platforms'
 backends, and we need the short-return count for the UIPI hint).
 
+### 9.2c W3 as built (2026-12-05): exact unsafe delta (D15 report)
+
+**Before:** 57 unsafe lines in 20 sites, 0 `unsafe impl`. **After: 57 lines in 20 sites, 0
+`unsafe impl` (delta 0).** (`python3 -I scripts/count-unsafe.py`.) The only site is still
+`SendInput` at `sys/input.rs:110` (it moved from line 81 because the event conversion grew);
+its `// SAFETY:` comment holds with the larger event cap (32 events: sixteen held keys and
+three buttons released at once). Wheel, right/middle and scan-code keys are plain
+`INPUT` struct literals (safe Rust). No new import: `SendInput` is the same `user32` function,
+so `scripts/windows-import-check.py` has nothing new to see. Nothing in proto/net.
+
 ### 9.3 W1 start-up spike: PE imports (result)
 
 * **What the crate imports.** `windows` 0.62.2 declares every Win32 function with
@@ -746,8 +756,10 @@ target), encoder `Auto` order and the no-encoder message on Windows (like the ma
 6. Input (W2): corners and edges of the viewer surface land on the corners of the monitor on a
    scaled display and with a second monitor on the left; drag, release outside; the four keys
    in PowerPoint; an elevated window (Task Manager "run as administrator") shows the message.
-7. W3: wheel (vertical, horizontal), right/middle click, text typing in Notepad with a German and
-   an English layout.
+7. W3 (built, steps in HANDOFF): wheel (vertical, horizontal) in a browser and Explorer,
+   right click (context menu), middle click (link in a new tab), typing in Notepad with a German
+   layout (z/y, umlauts, AltGr `@` `€`), Enter/Backspace/arrows/Ctrl+C/V, nothing stays pressed
+   after the viewer disconnects mid-keypress.
 8. W4: share a window, move/resize/minimise it, close it; input lands in the window.
 9. W5: Krita with Windows Ink enabled: pressure curve; OneNote; with the setting off, mouse only.
    Cursor as coordinates: shape changes (I-beam, resize).
@@ -771,7 +783,7 @@ the owner says so. Protocol 14 until P15.
 | **W1b** (optional, about 1 session, 300 to 500 LOC) | GPU `ID3D11VideoProcessor` BGRA -> NV12 with BT.601 limited, only if W1 numbers or 4K say so | `mirrorwire-windows/src/sys/convert.rs` | latency before/after | No |
 | **W2 (built 2026-12-04, not run on Windows)** (about 1 session, 350 to 500 LOC) | **Input on protocol 14:** pointer move, left button, the four keys via `SendInput`; coordinate mapping (neutral, tested); UIPI hint message; DPI manifest if needed (section 5.3); `FrameSource::remote_input` channel on a dedicated thread (like `mirrorwire-input` on macOS) | `mirrorwire-windows` (`input.rs`, `coords.rs`), `app/src/presenter/`, `build.rs` | step 6 | **No (14)** |
 | **P15** (**part A built 2026-12-05**: proto, net, Linux presenter, desktop viewer, protocol 15; the Windows crate only ignores and logs the new inputs; **part B / P15b = Android UI**; wire design: protocol.md 2a, D29) (shared milestone, **prioritised now, placed right after W2**; about 2 to 3 sessions across crates, the macOS plan's M3 minus the macOS part) | **Protocol 15 on Linux + Windows:** proto variants + tests, Linux presenter portal mapping, desktop viewer and Android viewer, `protocol.md`, `CHANGELOG.md`; the Windows mapping is W3. The macOS presenter ignores the variants until its own later milestone (D28). See the macOS plan M3 for the work list. | `crates/proto`, `crates/net`, `media/src/source/remote.rs`, viewers, docs | Linux part on the T480s | **YES: 14 -> 15** |
-| **W3** (about 1 session, after P15 part A, **next**: the wire is fixed, map `Key`/`Scroll`/`Pointer.button` in `input_map.rs`, HID usage -> scan code table, `ReleaseAll` for keys; `key_tap` is the four-key stopgap) | **Protocol 15 on Windows:** wheel, right/middle, arbitrary keys, per the shared wire design (section 6). The proto + Linux + viewers part is **not Windows work**; it is P15 (Q4 answered: now, Linux + Windows) | `mirrorwire-windows/input.rs`, `key_map.rs`; shared: `proto`, `net` tests, `media/source/remote.rs`, viewers, `protocol.md`, `CHANGELOG.md` | step 7 | No (15 from P15) |
+| **W3** (about 1 session, after P15 part A, **BUILT 2026-12-05, not run on Windows hardware** (was: next): the wire is fixed, map `Key`/`Scroll`/`Pointer.button` in `input_map.rs`, HID usage -> scan code table, `ReleaseAll` for keys; `key_tap` is the four-key stopgap) | **Protocol 15 on Windows:** wheel, right/middle, arbitrary keys, per the shared wire design (section 6). The proto + Linux + viewers part is **not Windows work**; it is P15 (Q4 answered: now, Linux + Windows) | `mirrorwire-windows/input.rs`, `key_map.rs`; shared: `proto`, `net` tests, `media/source/remote.rs`, viewers, `protocol.md`, `CHANGELOG.md` | step 7 | No (15 from P15) |
 | **W4** (about 1.5 sessions, 450 to 700 LOC) | **Window capture + picker** (monitor/window list in the presenter UI, refresh, saved target, "window gone/minimised" message, input mapped to the window rectangle) | `mirrorwire-windows` (`windows.rs`, neutral picker model), `app/src/gui/`, settings | step 8 | No |
 | **W5** (about 1.5 sessions, 300 to 450 LOC, plus a half-session spike) | **Krita pressure spike**, then the opt-in setting; **cursor as coordinates** (`GetCursorInfo` polling, cursor image, `CursorEvent`) with the Embedded fallback | `mirrorwire-windows` (`pen.rs`, `cursor.rs`), presenter cursor wiring, GUI | step 9; Krita installed | No (`pressure` exists since protocol 11) |
 | **W6** (about 1 session, 200 to 350 LOC of script/CI/docs) | **Packaging, CI, docs:** manifest, README.txt wording, firewall message and command (section 8), `testing.md`, `architecture.md`, `roadmap.md` (item 7 step 3 moved), `CHANGELOG.md`. No release | `.github/workflows/*`, `build.rs`, `README.md`, docs | end-to-end; SmartScreen photo | No |

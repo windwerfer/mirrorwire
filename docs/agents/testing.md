@@ -715,6 +715,15 @@ screen**, not logs. So:
   and PipeWire: on a box without PipeWire dev libs they are type-checked and `remote.rs` tested in
   a scratch crate with `ashpd` only (a symlinked copy of `remote.rs` + `remote/`); real hardware
   steps are in HANDOFF.
+- **Windows presenter input, protocol 15 (W3):** `mirrorwire-windows` tests cover the HID usage
+  -> scan code table (`key_map.rs`: every accepted key mapped, only the two ISO keys that share a
+  code in Microsoft's table collide, extended flag on the navigation block, arrows, keypad `/`
+  and Enter, right Ctrl/Alt and the Windows/Menu keys, Pause and Num Lock by virtual key), the
+  wheel (down is negative, right positive, whole `WHEEL_DELTA` notches, per-axis remainder that
+  keeps its sign, ten-notch clamp), right/middle button press/release, and the held-state
+  release (chord order, last pressed first, buttons at the last position). Fail-before check: the
+  wheel sign flipped makes four tests fail. The real `SendInput` result, layouts (German
+  z/y, AltGr) and apps are **hardware steps**, not run anywhere yet.
 - **Windows presenter input (W2):** `mirrorwire-windows` tests (Linux and Windows CI) cover the
   event mapping (drag, stray release, forced release, the four keys with the extended flag), the
   pointer target on a primary-only desktop and on a monitor left of/above the primary (negative
