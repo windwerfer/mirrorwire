@@ -1,5 +1,15 @@
 # HANDOFF
 
+## Sonar S7688 shell fixes and Dependabot grouping (2026-12-05; no release, no tag, no version bump; nothing run on hardware)
+- **Done:** `packaging/android/build-apk.sh`: the ten flagged conditionals (lines 34, 39, 40, 43, 51, 58, 62, 90, 141, 151) now use `[[ ... ]]`; same exits, same version-code, NDK, profile, unsigned and keystore logic (the right-hand sides are literals, so `=`/`!=` inside `[[` behave as before). `bash -n` ok, file still executable (mode 755). Not run: the actual APK build (needs the NDK; CI Build runs it). `.github/dependabot.yml`: one minor+patch group per ecosystem (`actions-minor-patch`, `cargo-minor-patch`; majors stay separate PRs), `ignore: winit` on cargo (vendored path dependency, see `vendor/winit/MIRRORWIRE.md`); schedule unchanged, no gradle or other ecosystem, no Action pin touched. YAML parsed locally; GitHub validates it on push (the Dependabot tab shows errors if any).
+- **Commits:** 3ee7434 (script), cd471db (dependabot.yml), plus the docs/HANDOFF commit (SHAs after rebase: see `git log`). CHANGELOG has an Unreleased line. Unsafe delta 0 (no Rust touched; `count-unsafe.py` not needed).
+- **CI:** the watch was left to the manager (CI, Build, CodeQL and the SonarCloud gate on the pushed SHA). Run ids: see the line below if added.
+- **Needs Thomas:** nothing. Next step: stop; no release.
+
+## Security alert session backfill (2026-12-05; D31; this HANDOFF was missed at the time)
+- **Done:** CodeQL alerts 3 and 4 in `vendor/winit` were false positives and were dismissed (comments on the alerts); `.github/codeql/codeql-config.yml` has `paths-ignore` for `vendor` only. Sonar `pythonsecurity:S8707` in `scripts/count-unsafe.py` and `scripts/windows-import-check.py` fixed with the same path confinement as `run-stats.py`. Commits `c3f5d848bc434e87226d1f61c6aecb74f0446f6e` (docs, D31) and `ac53f4838a06396085f182c43bd1b0768ac4d722` (CodeQL config + D31 review).
+- **CI on ac53f48:** CI 47553872474, Build 47553872507, CodeQL 47553872446, all green. The Sonar quality gate went from red to green on that SHA (`new_security_rating` A). Unsafe delta 0. No hardware tests for this work.
+
 ## Protocol 16 built: `text` message + Android gestures/key row/soft keyboard (2026-12-05; PROTOCOL CHANGED 15 -> 16, BREAKING; NOT run on a phone, Windows PC or Linux desktop; no release, no tag, no version bump)
 - **Goal:** shared milestone P15 part B. Owner decisions (manager-answers.md, recorded in decisions.md): the Android soft keyboard is supported through a `text` message; keyboard forwarding stays tied to Pen (no separate toggle).
 - **BREAKING:** presenter, desktop viewer and APK must be updated together (D6; mismatch gives the "update both devices" message). F-Droid reproducibility must be rechecked at the next release (APK code changed).

@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Security tooling
+- `packaging/android/build-apk.sh` uses `[[` in its conditionals (Sonar S7688, behaviour unchanged); Dependabot groups minor/patch updates per ecosystem and ignores the vendored `winit`.
 - Helper scripts `count-unsafe.py` and `windows-import-check.py` confine their path argument (Sonar S8707); CodeQL skips the vendored `vendor/` tree (two false positives, decisions.md D31).
 
 ### Changed (BREAKING: protocol 15 -> 16)
