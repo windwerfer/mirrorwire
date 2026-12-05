@@ -25,7 +25,7 @@ mirrorwire-media = { path = "../mirrorwire-media", default-features = false, fea
 # no second copy. Features one by one so nothing else is compiled in. Win32 functions are
 # imported through raw-dylib API-set names (windows-link): scripts/windows-import-check.py asserts
 # that the built exe imports nothing newer than Windows 10 1507.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Foundation",
     "Foundation_Metadata",
     "Graphics",
