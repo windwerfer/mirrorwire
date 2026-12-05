@@ -2,8 +2,8 @@
 
 ## Sonar S7688 shell fixes and Dependabot grouping (2026-12-05; no release, no tag, no version bump; nothing run on hardware)
 - **Done:** `packaging/android/build-apk.sh`: the ten flagged conditionals (lines 34, 39, 40, 43, 51, 58, 62, 90, 141, 151) now use `[[ ... ]]`; same exits, same version-code, NDK, profile, unsigned and keystore logic (the right-hand sides are literals, so `=`/`!=` inside `[[` behave as before). `bash -n` ok, file still executable (mode 755). Not run: the actual APK build (needs the NDK; CI Build runs it). `.github/dependabot.yml`: one minor+patch group per ecosystem (`actions-minor-patch`, `cargo-minor-patch`; majors stay separate PRs), `ignore: winit` on cargo (vendored path dependency, see `vendor/winit/MIRRORWIRE.md`); schedule unchanged, no gradle or other ecosystem, no Action pin touched. YAML parsed locally; GitHub validates it on push (the Dependabot tab shows errors if any).
-- **Commits:** 3ee7434 (script), cd471db (dependabot.yml), plus the docs/HANDOFF commit (SHAs after rebase: see `git log`). CHANGELOG has an Unreleased line. Unsafe delta 0 (no Rust touched; `count-unsafe.py` not needed).
-- **CI:** the watch was left to the manager (CI, Build, CodeQL and the SonarCloud gate on the pushed SHA). Run ids: see the line below if added.
+- **Commits:** 3ee7434 (script), cd471db (dependabot.yml), plus the docs/HANDOFF commit (caa0abf is the HANDOFF commit). CHANGELOG has an Unreleased line. Unsafe delta 0 (no Rust touched; `count-unsafe.py` not needed).
+- **CI:** the watch was left to the manager (CI, Build, CodeQL and the SonarCloud gate on the pushed SHA). Run ids for pushed SHA caa0abf (in progress when listed): CI 47569363030, Build 47569363040, CodeQL 47569363074; Dependabot config runs 47569369567 (cargo), 47569369462 (github_actions).
 - **Needs Thomas:** nothing. Next step: stop; no release.
 
 ## Security alert session backfill (2026-12-05; D31; this HANDOFF was missed at the time)
