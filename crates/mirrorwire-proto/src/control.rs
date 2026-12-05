@@ -1,3 +1,4 @@
+use crate::input::{KeyPhase, PointerButton};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
@@ -95,10 +96,24 @@ pub enum Control {
         stage: BottleneckStage,
         rating: BottleneckRating,
     },
-    /// Viewer -> presenter: the user pressed a presenter-remote button (protocol 9). The
-    /// presenter taps the matching key through the RemoteDesktop portal. One message is one tap.
-    RemoteKey {
-        key: RemoteKey,
+    /// Viewer -> presenter: a physical key went down or up (protocol 15; it replaces the
+    /// closed four-key `remote_key` of protocols 9 to 14). `usage` is the key's USB HID usage
+    /// on the Keyboard/Keypad page, see [`crate::input::HidKey`] for the accepted set;
+    /// modifiers are keys too. The viewer sends `down` once per press (no auto-repeat: the
+    /// presenter's desktop repeats a held key itself) and `up` when it is released. An
+    /// unaccepted usage is dropped and counted; held keys are released when the viewer
+    /// disconnects.
+    Key {
+        phase: KeyPhase,
+        usage: u8,
+    },
+    /// Viewer -> presenter: scroll by `dx`/`dy` scroll units (protocol 15), 120 units = one
+    /// wheel notch, positive = down / right (content moves up / left, the portal's and the
+    /// web's sign). Applied at the presenter's pointer. Each axis is clamped to
+    /// [`crate::input::MAX_SCROLL_UNITS`].
+    Scroll {
+        dx: i16,
+        dy: i16,
     },
     /// Viewer -> presenter: pen or finger as an absolute pointer (protocol 10). `x`/`y` are
     /// the position inside the *picture* (not the window), 0 = left/top, 65535 = right/bottom.
@@ -106,8 +121,11 @@ pub enum Control {
     /// coalesces `move`s (about 60 per second) and the presenter rate limits them.
     /// `pressure` (protocol 11): 0..=65535 from the viewer's pen or touch sensor, `null` when
     /// the device reports none (mouse, finger without force). Always present on the wire.
+    ///
+    /// `button` (protocol 15): which button `down`/`up` press; `move` carries `left`.
     Pointer {
         phase: PointerPhase,
+        button: PointerButton,
         x: u16,
         y: u16,
         #[serde(deserialize_with = "Option::deserialize")]
@@ -137,60 +155,31 @@ pub enum Control {
     Bye,
 }
 
-/// A presenter-remote button. Fixed set on purpose: the viewer never sends raw key codes, so a
-/// paired-but-hostile viewer can only flip slides, not type.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum RemoteKey {
-    /// Next slide (Right arrow).
-    Next,
-    /// Previous slide (Left arrow).
-    Previous,
-    /// The "click" button (Space).
-    Space,
-    /// Leave the slideshow (Escape).
-    Escape,
-}
-
-impl RemoteKey {
-    pub const ALL: [RemoteKey; 4] = [Self::Previous, Self::Next, Self::Space, Self::Escape];
-
-    /// X11 keysym of the key (layout independent; what the portal's keysym call takes).
-    pub fn keysym(self) -> i32 {
-        match self {
-            Self::Next => 0xff53,
-            Self::Previous => 0xff51,
-            Self::Space => 0x20,
-            Self::Escape => 0xff1b,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Next => "Next",
-            Self::Previous => "Previous",
-            Self::Space => "Click",
-            Self::Escape => "Escape",
-        }
-    }
-}
-
 /// Input a viewer may inject on the presenter, after parsing and rate limiting (the presenter
 /// side's channel item).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteInput {
-    Key(RemoteKey),
+    /// A physical key (protocol 15); the usage is already validated.
+    Key {
+        phase: KeyPhase,
+        key: crate::input::HidKey,
+    },
+    /// Scroll units, already clamped (protocol 15).
+    Scroll { dx: i16, dy: i16 },
     Pointer {
         phase: PointerPhase,
+        button: PointerButton,
         x: u16,
         y: u16,
         pressure: Option<u16>,
     },
     /// The viewer's Pen button changed ([`Control::PenMode`]).
     PenMode(bool),
+    /// The viewer is gone: release every key and button this viewer still holds down.
+    ReleaseAll,
 }
 
-/// Phase of a [`Control::Pointer`] event. Down = left button pressed, up = released.
+/// Phase of a [`Control::Pointer`] event. Down = the event's button pressed, up = released.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PointerPhase {
@@ -531,6 +520,7 @@ impl Control {
 
 #[cfg(test)]
 mod tests {
+    use crate::input::{KeyPhase, PointerButton};
     #[test]
     fn the_local_pen_mark_is_at_the_input_position_with_no_presenter_data() {
         // Only the input position and the picture rectangle go in: no cursor datagram, no frame.
@@ -862,22 +852,55 @@ mod tests {
     }
 
     #[test]
-    fn remote_key_wire_and_bounds() {
-        let msg = Control::RemoteKey {
-            key: RemoteKey::Next,
+    fn key_wire_and_bounds() {
+        let msg = Control::Key {
+            phase: KeyPhase::Down,
+            usage: 0x4F,
         };
         let wire = msg.encode();
         assert_eq!(
             std::str::from_utf8(&wire[4..]).unwrap(),
-            r#"{"type":"remote_key","key":"next"}"#
+            r#"{"type":"key","phase":"down","usage":79}"#
         );
         assert_eq!(Control::decode_body(&wire[4..]).unwrap(), msg);
-        // Raw key codes and unknown names are errors, never keys.
-        assert!(Control::decode_body(br#"{"type":"remote_key","key":"ctrl_alt_del"}"#).is_err());
-        assert!(Control::decode_body(br#"{"type":"remote_key","key":65}"#).is_err());
-        let syms: std::collections::HashSet<i32> =
-            RemoteKey::ALL.iter().map(|k| k.keysym()).collect();
-        assert_eq!(syms.len(), RemoteKey::ALL.len());
+        assert_eq!(
+            Control::decode_body(br#"{"type":"key","phase":"up","usage":224}"#).unwrap(),
+            Control::Key {
+                phase: KeyPhase::Up,
+                usage: 0xE0
+            }
+        );
+        // The old closed message, names, out-of-range numbers and a missing field: errors.
+        for bad in [
+            r#"{"type":"remote_key","key":"next"}"#,
+            r#"{"type":"key","phase":"down","usage":"a"}"#,
+            r#"{"type":"key","phase":"down","usage":256}"#,
+            r#"{"type":"key","phase":"down","usage":-1}"#,
+            r#"{"type":"key","phase":"tap","usage":4}"#,
+            r#"{"type":"key","phase":"down"}"#,
+            r#"{"type":"key","usage":4}"#,
+        ] {
+            assert!(Control::decode_body(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn scroll_wire_and_bounds() {
+        let msg = Control::Scroll { dx: -120, dy: 360 };
+        let wire = msg.encode();
+        assert_eq!(
+            std::str::from_utf8(&wire[4..]).unwrap(),
+            r#"{"type":"scroll","dx":-120,"dy":360}"#
+        );
+        assert_eq!(Control::decode_body(&wire[4..]).unwrap(), msg);
+        for bad in [
+            r#"{"type":"scroll","dx":0}"#,
+            r#"{"type":"scroll","dx":0,"dy":32768}"#,
+            r#"{"type":"scroll","dx":0,"dy":1.5}"#,
+            r#"{"type":"scroll","dx":"1","dy":0}"#,
+        ] {
+            assert!(Control::decode_body(bad.as_bytes()).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -968,6 +991,7 @@ mod tests {
     fn pointer_wire_and_mapping() {
         let msg = Control::Pointer {
             phase: PointerPhase::Down,
+            button: PointerButton::Right,
             x: 100,
             y: 65535,
             pressure: Some(4000),
@@ -975,11 +999,12 @@ mod tests {
         let wire = msg.encode();
         assert_eq!(
             std::str::from_utf8(&wire[4..]).unwrap(),
-            r#"{"type":"pointer","phase":"down","x":100,"y":65535,"pressure":4000}"#
+            r#"{"type":"pointer","phase":"down","button":"right","x":100,"y":65535,"pressure":4000}"#
         );
         assert_eq!(Control::decode_body(&wire[4..]).unwrap(), msg);
         let none = Control::Pointer {
             phase: PointerPhase::Move,
+            button: PointerButton::Left,
             x: 0,
             y: 0,
             pressure: None,
@@ -987,20 +1012,22 @@ mod tests {
         let wire = none.encode();
         assert_eq!(
             std::str::from_utf8(&wire[4..]).unwrap(),
-            r#"{"type":"pointer","phase":"move","x":0,"y":0,"pressure":null}"#
+            r#"{"type":"pointer","phase":"move","button":"left","x":0,"y":0,"pressure":null}"#
         );
         assert_eq!(Control::decode_body(&wire[4..]).unwrap(), none);
         // Out of range, negative, float, unknown phase, missing pressure: errors.
         for bad in [
-            r#"{"type":"pointer","phase":"down","x":65536,"y":0,"pressure":null}"#,
-            r#"{"type":"pointer","phase":"down","x":-1,"y":0,"pressure":null}"#,
-            r#"{"type":"pointer","phase":"down","x":0.5,"y":0,"pressure":null}"#,
-            r#"{"type":"pointer","phase":"drag","x":0,"y":0,"pressure":null}"#,
-            r#"{"type":"pointer","phase":"up","x":0,"pressure":null}"#,
-            r#"{"type":"pointer","phase":"down","x":0,"y":0}"#,
-            r#"{"type":"pointer","phase":"down","x":0,"y":0,"pressure":65536}"#,
-            r#"{"type":"pointer","phase":"down","x":0,"y":0,"pressure":-1}"#,
-            r#"{"type":"pointer","phase":"down","x":0,"y":0,"pressure":0.5}"#,
+            r#"{"type":"pointer","phase":"down","button":"left","x":65536,"y":0,"pressure":null}"#,
+            r#"{"type":"pointer","phase":"down","button":"left","x":-1,"y":0,"pressure":null}"#,
+            r#"{"type":"pointer","phase":"down","button":"left","x":0.5,"y":0,"pressure":null}"#,
+            r#"{"type":"pointer","phase":"drag","button":"left","x":0,"y":0,"pressure":null}"#,
+            r#"{"type":"pointer","phase":"up","button":"left","x":0,"pressure":null}"#,
+            r#"{"type":"pointer","phase":"down","button":"left","x":0,"y":0}"#,
+            r#"{"type":"pointer","phase":"down","button":"left","x":0,"y":0,"pressure":65536}"#,
+            r#"{"type":"pointer","phase":"down","button":"left","x":0,"y":0,"pressure":-1}"#,
+            r#"{"type":"pointer","phase":"down","button":"left","x":0,"y":0,"pressure":0.5}"#,
+            r#"{"type":"pointer","phase":"down","button":"back","x":0,"y":0,"pressure":null}"#,
+            r#"{"type":"pointer","phase":"down","x":0,"y":0,"pressure":null}"#,
         ] {
             assert!(Control::decode_body(bad.as_bytes()).is_err(), "{bad}");
         }
