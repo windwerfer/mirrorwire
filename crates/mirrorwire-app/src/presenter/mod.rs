@@ -569,7 +569,7 @@ impl RemoteRoute {
                             }
                             continue;
                         }
-                        RemoteInput::Pointer { .. } => {
+                        RemoteInput::Pointer { .. } | RemoteInput::Scroll { .. } => {
                             // Pen already on in the viewer (e.g. after a reconnect): same as
                             // switching it on now.
                             if !ctl.lock_ok().want_input {
@@ -579,7 +579,7 @@ impl RemoteRoute {
                                 continue;
                             }
                         }
-                        RemoteInput::Key(_) => {}
+                        RemoteInput::Key { .. } | RemoteInput::ReleaseAll => {}
                     }
                     #[cfg(target_os = "linux")]
                     let input = {
@@ -1331,7 +1331,7 @@ mod tests {
     /// waits, and the dropped input costs nothing but the strokes themselves.
     #[test]
     fn an_unanswered_pointer_dialog_does_not_back_up_the_route() {
-        use mirrorwire_proto::control::{PointerPhase, RemoteInput, RemoteKey};
+        use mirrorwire_proto::control::{PointerPhase, RemoteInput};
         let ctl = Arc::new(Mutex::new(CaptureCtl::new(CapturePrefs::default())));
         {
             let mut c = ctl.lock_ok();
@@ -1344,9 +1344,10 @@ mod tests {
         let input = route.sender();
         for i in 0..400u32 {
             let msg = if i % 3 == 0 {
-                RemoteInput::Key(RemoteKey::Next)
+                key_next()
             } else {
                 RemoteInput::Pointer {
+                    button: mirrorwire_proto::input::PointerButton::Left,
                     phase: if i % 3 == 1 {
                         PointerPhase::Down
                     } else {
@@ -1363,10 +1364,18 @@ mod tests {
         }
     }
 
+    fn key_next() -> mirrorwire_proto::control::RemoteInput {
+        mirrorwire_proto::control::RemoteInput::Key {
+            phase: mirrorwire_proto::input::KeyPhase::Down,
+            key: mirrorwire_proto::input::HidKey::RIGHT_ARROW,
+        }
+    }
+
     fn hover_msgs() -> [mirrorwire_proto::control::RemoteInput; 3] {
         use mirrorwire_proto::control::{PointerPhase, RemoteInput};
         let ptr = |phase, pressure| RemoteInput::Pointer {
             phase,
+            button: mirrorwire_proto::input::PointerButton::Left,
             x: 100,
             y: 200,
             pressure,
@@ -1404,7 +1413,6 @@ mod tests {
     /// arrives (the route is a FIFO, so seeing the tap first proves the drop).
     #[test]
     fn hover_is_not_injected_while_the_permission_is_pending() {
-        use mirrorwire_proto::control::{RemoteInput, RemoteKey};
         let ctl = Arc::new(Mutex::new(CaptureCtl::new(CapturePrefs::default())));
         {
             let mut c = ctl.lock_ok();
@@ -1415,7 +1423,7 @@ mod tests {
         let (portal_tx, mut portal_rx) = mpsc::channel(64);
         let route = RemoteRoute::start(Some(portal_tx), &ctl, &Controls::default()).unwrap();
         let [hover, down, _] = hover_msgs();
-        let tap = RemoteInput::Key(RemoteKey::Next);
+        let tap = key_next();
         for m in [hover, down, tap] {
             route.sender().try_send(m).unwrap();
         }
@@ -1428,7 +1436,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_blocking_pen_device_does_not_stall_the_network_runtime() {
-        use mirrorwire_proto::control::{PointerPhase, RemoteInput, RemoteKey};
+        use mirrorwire_proto::control::{PointerPhase, RemoteInput};
         use std::sync::mpsc as std_mpsc;
         let ctl = Arc::new(Mutex::new(CaptureCtl::new(CapturePrefs::default())));
         {
@@ -1465,6 +1473,7 @@ mod tests {
                 input
                     .try_send(RemoteInput::Pointer {
                         phase: PointerPhase::Down,
+                        button: mirrorwire_proto::input::PointerButton::Left,
                         x: 1,
                         y: 2,
                         pressure: Some(100),
@@ -1476,7 +1485,7 @@ mod tests {
                 while tokio::time::Instant::now() < end {
                     every.tick().await;
                     // Hand-over never waits, even while the route is stuck.
-                    let _ = input.try_send(RemoteInput::Key(RemoteKey::Next));
+                    let _ = input.try_send(key_next());
                     ticks += 1;
                 }
                 ticks

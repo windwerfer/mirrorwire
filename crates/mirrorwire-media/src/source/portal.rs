@@ -13,7 +13,7 @@
 //! (changed) bitmap go to a [`CursorSink`], independent of video frames. When
 //! the portal does not offer metadata cursors, it falls back to embedded.
 
-use super::remote::{inject, RemoteStatusSink, INPUT_TIMEOUT};
+use super::remote::{inject, Held as Pressed, RemoteStatusSink, INPUT_TIMEOUT};
 use super::{CaptureMode, CursorCapture, CursorSink, FrameSource};
 use crate::frame::{
     DmaBufFrame, PixelFormat, RawFrame, DRM_FORMAT_MOD_INVALID, DRM_FORMAT_MOD_LINEAR,
@@ -210,6 +210,8 @@ impl PortalSource {
                         Ok((held, negotiated)) => {
                             let _ = negotiated_tx.send(Ok(negotiated));
                             let mut stop_portal_rx = stop_portal_rx;
+                            // Keys and buttons this session holds down, and scroll remainders.
+                            let mut pressed = Pressed::default();
                             // Input never holds up the capture: each call is bounded by
                             // INPUT_TIMEOUT, and a stop (source dropped or reopened) wins even
                             // while one is in flight, so `Drop` never waits on the portal.
@@ -226,7 +228,7 @@ impl PortalSource {
                                             _ = &mut stop_portal_rx => break 'serve,
                                             r = tokio::time::timeout(
                                                 INPUT_TIMEOUT,
-                                                inject(proxy, session, *stream, input),
+                                                inject(proxy, session, *stream, &mut pressed, input),
                                             ) => r.unwrap_or_else(|_| Err(anyhow!("the portal did not answer"))),
                                         };
                                         if let Err(e) = sent {
@@ -245,7 +247,14 @@ impl PortalSource {
                                     let _ = tokio::time::timeout(INPUT_TIMEOUT, session.close()).await;
                                     drop(proxy);
                                 }
-                                Held::Combined(_, session, _) => {
+                                Held::Combined(proxy, session, _) => {
+                                    // A reopen (or the end of the capture) must not leave a
+                                    // key or button pressed on the desktop.
+                                    let _ = tokio::time::timeout(
+                                        INPUT_TIMEOUT,
+                                        pressed.release_all(&proxy, &session),
+                                    )
+                                    .await;
                                     let _ = tokio::time::timeout(INPUT_TIMEOUT, session.close()).await;
                                 }
                             }

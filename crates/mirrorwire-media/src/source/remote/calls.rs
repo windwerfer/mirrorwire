@@ -3,12 +3,16 @@
 //! running portal and a user session, so they are not unit-tested; the decisions around them
 //! (`Policy`, pointer mapping) stay in `remote.rs` and are.
 
-use super::{BTN_LEFT, INPUT_TIMEOUT};
+use super::keymap::evdev;
+use super::{button_code, INPUT_TIMEOUT};
 use anyhow::{anyhow, bail, Context, Result};
-use ashpd::desktop::remote_desktop::{DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions};
+use ashpd::desktop::remote_desktop::{
+    Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions,
+};
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 use ashpd::desktop::{PersistMode, Session};
-use mirrorwire_proto::control::{pointer_to_stream, PointerPhase, RemoteInput, RemoteKey};
+use mirrorwire_proto::control::{pointer_to_stream, PointerPhase, RemoteInput};
+use mirrorwire_proto::input::{KeyPhase, NotchAccumulator};
 use std::path::Path;
 
 /// An open RemoteDesktop session. `stream` is the (node id, size) pointer motion is addressed
@@ -17,6 +21,49 @@ pub(super) struct Remote {
     pub(super) proxy: RemoteDesktop,
     pub(super) session: Session<RemoteDesktop>,
     pub(super) stream: Option<(u32, (i32, i32))>,
+    /// What this session has pressed (released again by `ReleaseAll` and before a reopen).
+    pub(super) held: Held,
+}
+
+/// What an open session holds down, and the scroll remainders: only what was pressed through
+/// this session is ever released (a key the user holds on the real keyboard is not ours).
+#[derive(Default)]
+pub(in crate::source) struct Held {
+    /// evdev key codes.
+    keys: Vec<u16>,
+    /// evdev button codes.
+    buttons: Vec<i32>,
+    scroll_x: NotchAccumulator,
+    scroll_y: NotchAccumulator,
+}
+
+impl Held {
+    /// Release every key and button this session pressed. Tries all, returns the first error.
+    pub(in crate::source) async fn release_all(
+        &mut self,
+        proxy: &RemoteDesktop,
+        session: &Session<RemoteDesktop>,
+    ) -> Result<()> {
+        let mut first = Ok(());
+        for code in std::mem::take(&mut self.keys) {
+            let r = proxy
+                .notify_keyboard_keycode(
+                    session,
+                    i32::from(code),
+                    KeyState::Released,
+                    Default::default(),
+                )
+                .await;
+            first = first.and(r.map_err(Into::into));
+        }
+        for code in std::mem::take(&mut self.buttons) {
+            let r = proxy
+                .notify_pointer_button(session, code, KeyState::Released, Default::default())
+                .await;
+            first = first.and(r.map_err(Into::into));
+        }
+        first
+    }
 }
 
 pub(super) async fn open_session(token_path: &Path, pointer: bool) -> Result<Remote> {
@@ -36,6 +83,7 @@ pub(super) async fn open_session(token_path: &Path, pointer: bool) -> Result<Rem
             proxy,
             session,
             stream,
+            held: Held::default(),
         }),
         Err(e) => {
             // Never leave a half-set-up session behind on the desktop.
@@ -129,16 +177,64 @@ pub(in crate::source) async fn inject(
     proxy: &RemoteDesktop,
     session: &Session<RemoteDesktop>,
     stream: Option<(u32, (i32, i32))>,
+    held: &mut Held,
     input: RemoteInput,
 ) -> Result<()> {
     match input {
-        RemoteInput::Key(key) => tap(proxy, session, key).await,
+        RemoteInput::Key { phase, key } => {
+            let Some(code) = evdev(key) else {
+                return Ok(());
+            };
+            let state = match phase {
+                KeyPhase::Down => {
+                    if !held.keys.contains(&code) {
+                        held.keys.push(code);
+                    }
+                    KeyState::Pressed
+                }
+                KeyPhase::Up => {
+                    // Only what we pressed: a stray release must not let go of a key the user
+                    // holds on the presenter's own keyboard.
+                    if !held.keys.contains(&code) {
+                        return Ok(());
+                    }
+                    held.keys.retain(|k| *k != code);
+                    KeyState::Released
+                }
+            };
+            proxy
+                .notify_keyboard_keycode(session, i32::from(code), state, Default::default())
+                .await?;
+            Ok(())
+        }
+        RemoteInput::Scroll { dx, dy } => {
+            // Whole notches only (`NotifyPointerAxisDiscrete`, positive = down / right like
+            // the wire); the rest waits in the accumulator.
+            for (axis, steps) in [
+                (Axis::Vertical, held.scroll_y.push(dy)),
+                (Axis::Horizontal, held.scroll_x.push(dx)),
+            ] {
+                if steps != 0 {
+                    proxy
+                        .notify_pointer_axis_discrete(session, axis, steps, Default::default())
+                        .await?;
+                }
+            }
+            Ok(())
+        }
+        RemoteInput::ReleaseAll => held.release_all(proxy, session).await,
         // Handled by the app's input route (it reopens the capture with input); nothing to
         // inject.
         RemoteInput::PenMode(_) => Ok(()),
         // The portal has no pressure (no tablet device type); `pressure` goes to the opt-in
         // uinput pen in the app instead (D26).
-        RemoteInput::Pointer { phase, x, y, .. } => {
+        RemoteInput::Pointer {
+            phase,
+            button,
+            x,
+            y,
+            ..
+        } => {
             let Some((node, size)) = stream else {
                 return Ok(());
             };
@@ -148,30 +244,27 @@ pub(in crate::source) async fn inject(
             proxy
                 .notify_pointer_motion_absolute(session, node, px, py, Default::default())
                 .await?;
+            let code = button_code(button);
             let state = match phase {
                 PointerPhase::Move => return Ok(()),
-                PointerPhase::Down => KeyState::Pressed,
-                PointerPhase::Up => KeyState::Released,
+                PointerPhase::Down => {
+                    if !held.buttons.contains(&code) {
+                        held.buttons.push(code);
+                    }
+                    KeyState::Pressed
+                }
+                PointerPhase::Up => {
+                    if !held.buttons.contains(&code) {
+                        return Ok(());
+                    }
+                    held.buttons.retain(|b| *b != code);
+                    KeyState::Released
+                }
             };
             proxy
-                .notify_pointer_button(session, BTN_LEFT, state, Default::default())
+                .notify_pointer_button(session, code, state, Default::default())
                 .await?;
             Ok(())
         }
     }
-}
-
-async fn tap(
-    proxy: &RemoteDesktop,
-    session: &Session<RemoteDesktop>,
-    key: RemoteKey,
-) -> Result<()> {
-    let sym = key.keysym();
-    proxy
-        .notify_keyboard_keysym(session, sym, KeyState::Pressed, Default::default())
-        .await?;
-    proxy
-        .notify_keyboard_keysym(session, sym, KeyState::Released, Default::default())
-        .await?;
-    Ok(())
 }

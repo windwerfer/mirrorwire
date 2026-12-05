@@ -10,6 +10,7 @@ pub mod check;
 pub mod uinput;
 
 use mirrorwire_proto::control::{PointerPhase, RemoteInput};
+use mirrorwire_proto::input::PointerButton;
 use std::io;
 use std::path::Path;
 
@@ -116,8 +117,15 @@ impl PenRouter {
             portal: Some(input),
             note,
         };
+        // A key's or a button's release while the virtual pen touches: lift the pen too (a
+        // viewer that vanished mid-stroke), then let the portal release its own.
+        if input == RemoteInput::ReleaseAll && self.touching {
+            self.device = None;
+            self.touching = false;
+        }
         let RemoteInput::Pointer {
             phase,
+            button,
             x,
             y,
             pressure,
@@ -125,6 +133,11 @@ impl PenRouter {
         else {
             return portal(note);
         };
+        // The virtual pen has one tip (the left button); right and middle clicks are portal
+        // pointer buttons.
+        if button != PointerButton::Left {
+            return portal(note);
+        }
         if !enabled || self.failed {
             return portal(note);
         }
@@ -227,6 +240,7 @@ mod tests {
     fn ptr(phase: PointerPhase, pressure: Option<u16>) -> RemoteInput {
         RemoteInput::Pointer {
             phase,
+            button: PointerButton::Left,
             x: 1,
             y: 2,
             pressure,
@@ -301,8 +315,20 @@ mod tests {
             None
         );
         assert_eq!(r.route(ptr(PointerPhase::Up, None), true).portal, None);
-        let key = RemoteInput::Key(mirrorwire_proto::control::RemoteKey::Next);
+        let key = RemoteInput::Key {
+            phase: mirrorwire_proto::input::KeyPhase::Down,
+            key: mirrorwire_proto::input::HidKey::RIGHT_ARROW,
+        };
         assert_eq!(r.route(key, true).portal, Some(key));
+        // A right click is a portal button, not the pen's tip.
+        let right = RemoteInput::Pointer {
+            phase: PointerPhase::Down,
+            button: PointerButton::Right,
+            x: 1,
+            y: 2,
+            pressure: Some(9),
+        };
+        assert_eq!(r.route(right, true).portal, Some(right));
         assert_eq!(*opens.lock().unwrap(), 1);
         assert_eq!(
             *log.lock().unwrap(),
@@ -312,6 +338,25 @@ mod tests {
                 (PointerPhase::Up, None)
             ]
         );
+    }
+
+    #[test]
+    fn a_vanished_viewer_lifts_the_virtual_pen() {
+        let (mut r, _log, opens) = router(true, false);
+        assert_eq!(
+            r.route(ptr(PointerPhase::Down, Some(100)), true).portal,
+            None
+        );
+        // The viewer left mid-stroke: the pen is dropped (which lifts it) and the release is
+        // still passed on for the portal's own keys and buttons.
+        let released = r.route(RemoteInput::ReleaseAll, true);
+        assert_eq!(released.portal, Some(RemoteInput::ReleaseAll));
+        // Not touching any more: hover goes to the portal pointer, and the next stroke opens
+        // a fresh device.
+        let hover = ptr(PointerPhase::Move, Some(0));
+        assert_eq!(r.route(hover, true).portal, Some(hover));
+        assert_eq!(r.route(ptr(PointerPhase::Down, Some(5)), true).portal, None);
+        assert_eq!(*opens.lock().unwrap(), 2);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! Presenter remote: taps keys (Right, Left, Space, Escape) and moves a pen/finger pointer
-//! through the xdg-desktop-portal RemoteDesktop interface. No uinput, no root (decisions D1);
+//! Presenter remote: presses keys (any physical key, protocol 15), scrolls and moves a
+//! pen/finger/mouse pointer with its buttons through the xdg-desktop-portal RemoteDesktop interface. No uinput, no root (decisions D1);
 //! the portal asks the user once (the restore token is kept so the dialog does not return) and
 //! works inside the Flatpak sandbox. The session opens lazily on the first input, so a presenter
 //! that nobody uses as a remote never shows the dialog. A key-only session is upgraded (closed
@@ -17,18 +17,27 @@
 //! [`INPUT_TIMEOUT`]; only the user-paced permission dialog itself is not.
 
 mod calls;
+pub mod keymap;
 
-pub(super) use self::calls::inject;
+pub(super) use self::calls::{inject, Held};
 use self::calls::{open_session, Remote};
 use anyhow::anyhow;
 use mirrorwire_proto::control::{PointerPhase, RemoteInput};
+use mirrorwire_proto::input::{KeyPhase, PointerButton};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-/// Linux evdev code of the left mouse button (what the portal's button call takes).
-const BTN_LEFT: i32 = 0x110;
+/// Linux evdev code of a mouse button (what the portal's button call takes): BTN_LEFT 0x110,
+/// BTN_RIGHT 0x111, BTN_MIDDLE 0x112.
+fn button_code(button: PointerButton) -> i32 {
+    match button {
+        PointerButton::Left => 0x110,
+        PointerButton::Right => 0x111,
+        PointerButton::Middle => 0x112,
+    }
+}
 
 /// Longest one input may take in the portal before it is given up. The calls are plain D-Bus
 /// method calls that answer at once; one that does not is a stuck portal, and the input path
@@ -75,7 +84,10 @@ impl Policy {
     fn action(&mut self, input: &RemoteInput, pointer_mapped: bool) -> Action {
         match input {
             RemoteInput::PenMode(_) => Action::Ignore,
-            RemoteInput::Pointer { .. } if !pointer_mapped => {
+            // Nothing to release without a session; the session's own state releases.
+            RemoteInput::ReleaseAll => Action::Send,
+            // A scroll lands on the pointer, so it needs the same mapping the pointer does.
+            RemoteInput::Pointer { .. } | RemoteInput::Scroll { .. } if !pointer_mapped => {
                 Action::RefusePointer(!std::mem::replace(&mut self.pointer_refused, true))
             }
             _ => {
@@ -113,19 +125,28 @@ pub fn spawn_remote_injector(
                 }
                 Action::Send => {}
             }
-            let wants_pointer = matches!(input, RemoteInput::Pointer { .. });
+            let wants_pointer =
+                matches!(input, RemoteInput::Pointer { .. } | RemoteInput::Scroll { .. });
             if session
                 .as_ref()
                 .is_some_and(|s| wants_pointer && s.stream.is_none())
             {
-                // Upgrade a key-only session.
-                if let Some(old) = session.take() {
+                // Upgrade a key-only session (keys still held are let go first).
+                if let Some(mut old) = session.take() {
+                    let _ = tokio::time::timeout(
+                        INPUT_TIMEOUT,
+                        old.held.release_all(&old.proxy, &old.session),
+                    )
+                    .await;
                     let _ = tokio::time::timeout(INPUT_TIMEOUT, old.session.close()).await;
                 }
             }
             if session.is_none() {
-                // Moves while no session exists must not each open a dialog.
+                // Moves, scrolls and releases while no session exists must not each open a
+                // dialog (a release has nothing to release without a session).
                 if matches!(input, RemoteInput::Pointer { phase, .. } if phase != PointerPhase::Down)
+                    || matches!(input, RemoteInput::Scroll { .. } | RemoteInput::ReleaseAll)
+                    || matches!(input, RemoteInput::Key { phase: KeyPhase::Up, .. })
                 {
                     continue;
                 }
@@ -140,9 +161,9 @@ pub fn spawn_remote_injector(
                 match opened {
                     Ok(s) => {
                         status(if s.stream.is_some() {
-                            "presenter remote: ready (keys and pen/touch pointer)".into()
+                            "presenter remote: ready (keyboard, scroll and pointer)".into()
                         } else {
-                            "presenter remote: ready (taps Right/Left/Space/Esc)".into()
+                            "presenter remote: ready (keyboard)".into()
                         });
                         session = Some(s);
                     }
@@ -155,12 +176,18 @@ pub fn spawn_remote_injector(
                     }
                 }
             }
-            let Some(remote) = &session else {
+            let Some(remote) = &mut session else {
                 continue;
             };
             let sent = tokio::time::timeout(
                 INPUT_TIMEOUT,
-                inject(&remote.proxy, &remote.session, remote.stream, input),
+                inject(
+                    &remote.proxy,
+                    &remote.session,
+                    remote.stream,
+                    &mut remote.held,
+                    input,
+                ),
             )
             .await
             .unwrap_or_else(|_| Err(anyhow!("the portal did not answer")));
@@ -182,11 +209,20 @@ pub fn spawn_remote_injector(
 mod tests {
     use super::*;
     use crate::source::CaptureMode;
-    use mirrorwire_proto::control::{pointer_to_stream, RemoteKey};
+    use mirrorwire_proto::control::pointer_to_stream;
+    use mirrorwire_proto::input::HidKey;
+
+    fn key_down() -> RemoteInput {
+        RemoteInput::Key {
+            phase: KeyPhase::Down,
+            key: HidKey::RIGHT_ARROW,
+        }
+    }
 
     fn ptr(phase: PointerPhase) -> RemoteInput {
         RemoteInput::Pointer {
             phase,
+            button: PointerButton::Left,
             x: 1,
             y: 2,
             pressure: None,
@@ -217,15 +253,27 @@ mod tests {
             Action::RefusePointer(false)
         );
         assert_eq!(p.action(&RemoteInput::PenMode(true), false), Action::Ignore);
+        assert_eq!(p.action(&key_down(), false), Action::Send);
         assert_eq!(
-            p.action(&RemoteInput::Key(RemoteKey::Next), false),
-            Action::Send
+            p.action(&RemoteInput::Scroll { dx: 0, dy: 120 }, false),
+            Action::RefusePointer(true),
+            "a scroll needs the mapped pointer, like a stroke"
         );
+        assert_eq!(p.action(&RemoteInput::ReleaseAll, false), Action::Send);
+        // The refusal note is shown again once something else went through.
+        assert_eq!(p.action(&key_down(), false), Action::Send);
         // After a key, the next refusal shows the note again (the line was replaced).
         assert_eq!(
             p.action(&ptr(PointerPhase::Down), false),
             Action::RefusePointer(true)
         );
+    }
+
+    #[test]
+    fn button_codes_are_the_kernel_ones() {
+        assert_eq!(button_code(PointerButton::Left), 0x110);
+        assert_eq!(button_code(PointerButton::Right), 0x111);
+        assert_eq!(button_code(PointerButton::Middle), 0x112);
     }
 
     /// Mirror: the pointer is sent (opening the pointer session on a press).
