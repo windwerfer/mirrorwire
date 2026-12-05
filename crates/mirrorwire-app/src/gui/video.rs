@@ -185,17 +185,11 @@ impl MirrorApp {
                 .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -16.0))
                 .show(&ctx, |ui| {
                     ui.horizontal(|ui| {
-                        for key in mirrorwire_proto::control::RemoteKey::ALL {
-                            let button =
-                                egui::Button::new(egui::RichText::new(key.label()).size(22.0))
-                                    .min_size(egui::vec2(110.0, 52.0));
+                        for (label, key) in SLIDE_KEYS {
+                            let button = egui::Button::new(egui::RichText::new(label).size(22.0))
+                                .min_size(egui::vec2(110.0, 52.0));
                             if ui.add(button).clicked() {
-                                if let Some(tx) = &status.control {
-                                    let _ =
-                                        tx.send(mirrorwire_proto::control::Control::RemoteKey {
-                                            key,
-                                        });
-                                }
+                                tap_key(&status, key);
                             }
                         }
                     });
@@ -209,6 +203,7 @@ impl MirrorApp {
         if !menu_was_open || self.sampler.is_down() {
             self.send_pen(&ctx, &response, picture_rect, &status);
         }
+        self.send_remote_input(&ctx, &response, picture_rect, &status, menu_was_open);
         self.draw_pen_mark(&ctx, ui, &response, picture_rect);
         // Never call Response methods inside `ctx.input(..)`: on a click,
         // `double_clicked()` takes the context lock again, and a nested read
@@ -217,12 +212,16 @@ impl MirrorApp {
         let double_clicked = response.double_clicked() && !self.pen_mode && !menu_was_open;
         let (mut toggle_fs, mut toggle_stats, mut toggle_1to1, esc, mut toggle_remote) =
             ctx.input(|i| {
+                // While Pen is on, the keyboard belongs to the presenter (protocol 15): the
+                // viewer's one-key shortcuts (F, S, 1, R, Esc) are off, the menu and the corner
+                // icons still work.
+                let local = !self.pen_mode;
                 (
-                    i.key_pressed(egui::Key::F) || double_clicked,
-                    i.key_pressed(egui::Key::S),
-                    i.key_pressed(egui::Key::Num1),
-                    i.key_pressed(egui::Key::Escape),
-                    i.key_pressed(egui::Key::R),
+                    local && i.key_pressed(egui::Key::F) || double_clicked,
+                    local && i.key_pressed(egui::Key::S),
+                    local && i.key_pressed(egui::Key::Num1),
+                    local && i.key_pressed(egui::Key::Escape),
+                    local && i.key_pressed(egui::Key::R),
                 )
             });
         let mut leave = esc && !menu_was_open;
@@ -388,6 +387,50 @@ impl MirrorApp {
         }
     }
 
+    /// Keys, wheel and the right and middle button as the presenter's input (Pen on only,
+    /// protocol 15). Keys go while the window has focus and no menu is open; everything is
+    /// released again when Pen goes off or the focus is lost.
+    fn send_remote_input(
+        &mut self,
+        ctx: &egui::Context,
+        response: &egui::Response,
+        picture: Option<egui::Rect>,
+        status: &crate::viewer::ViewerStatus,
+        menu_open: bool,
+    ) {
+        use mirrorwire_proto::control::pointer_in_rect;
+        let Some(tx) = &status.control else { return };
+        let send = |msgs: Vec<mirrorwire_proto::control::Control>| {
+            for m in msgs {
+                let _ = tx.send(m);
+            }
+        };
+        if !self.pen_mode {
+            send(self.remote.release_all());
+            return;
+        }
+        let over = response.contains_pointer() && !menu_open;
+        let (events, pos, pressed, down) = ctx.input(|i| {
+            let b = [egui::PointerButton::Secondary, egui::PointerButton::Middle];
+            (
+                i.raw.events.clone(),
+                i.pointer.interact_pos().or(i.pointer.latest_pos()),
+                b.map(|b| i.pointer.button_pressed(b)),
+                b.map(|b| i.pointer.button_down(b)),
+            )
+        });
+        if !menu_open {
+            send(self.remote.keys(&events));
+        }
+        if let Some(m) = self.remote.scroll(&events, over) {
+            send(vec![m]);
+        }
+        let wire = picture.zip(pos).and_then(|(pic, p)| {
+            pointer_in_rect(p.x, p.y, (pic.left(), pic.top(), pic.width(), pic.height()))
+        });
+        send(self.remote.buttons(wire, over, pressed, down));
+    }
+
     /// Pen/touch/mouse as the presenter's pointer (pen mode only): down/up on the reliable
     /// control stream, moves coalesced to about 60 per second.
     fn send_pen(
@@ -407,6 +450,7 @@ impl MirrorApp {
                 // Leaving pen mode mid-press: release so the presenter button is not stuck.
                 let _ = tx.send(Control::Pointer {
                     phase: PointerPhase::Up,
+                    button: mirrorwire_proto::input::PointerButton::Left,
                     x: 0,
                     y: 0,
                     pressure: None,
@@ -467,6 +511,7 @@ impl MirrorApp {
         }
         let _ = tx.send(Control::Pointer {
             phase,
+            button: mirrorwire_proto::input::PointerButton::Left,
             x,
             y,
             // Tip up (hover): no contact, so pressure 0, not the last stroke's reading.
@@ -596,9 +641,31 @@ fn pen_surface(
     Some(surface)
 }
 
+/// The presenter-remote buttons (PowerPoint mode): label and the physical key each taps.
+const SLIDE_KEYS: [(&str, mirrorwire_proto::input::HidKey); 4] = [
+    ("Previous", mirrorwire_proto::input::HidKey::LEFT_ARROW),
+    ("Next", mirrorwire_proto::input::HidKey::RIGHT_ARROW),
+    ("Click", mirrorwire_proto::input::HidKey::SPACE),
+    ("Escape", mirrorwire_proto::input::HidKey::ESCAPE),
+];
+
+/// One tap of a key on the presenter: press and release.
+fn tap_key(status: &crate::viewer::ViewerStatus, key: mirrorwire_proto::input::HidKey) {
+    use mirrorwire_proto::control::Control;
+    use mirrorwire_proto::input::KeyPhase;
+    if let Some(tx) = &status.control {
+        for phase in [KeyPhase::Down, KeyPhase::Up] {
+            let _ = tx.send(Control::Key {
+                phase,
+                usage: key.usage(),
+            });
+        }
+    }
+}
+
 /// "PowerPoint remote only (no video)": the four remote keys as large buttons.
 fn remote_only_buttons(ctx: &egui::Context, status: &crate::viewer::ViewerStatus) {
-    use mirrorwire_proto::control::{Control, RemoteKey};
+    let [previous, next, click, escape] = SLIDE_KEYS;
     egui::Area::new(egui::Id::unique("remote_only"))
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .show(ctx, |ui| {
@@ -609,27 +676,22 @@ fn remote_only_buttons(ctx: &egui::Context, status: &crate::viewer::ViewerStatus
                         .color(egui::Color32::from_gray(170)),
                 );
                 ui.add_space(16.0);
-                let send = |key: RemoteKey| {
-                    if let Some(tx) = &status.control {
-                        let _ = tx.send(Control::RemoteKey { key });
-                    }
-                };
                 ui.horizontal(|ui| {
-                    for key in [RemoteKey::Previous, RemoteKey::Next] {
-                        let b = egui::Button::new(egui::RichText::new(key.label()).size(36.0))
+                    for (label, key) in [previous, next] {
+                        let b = egui::Button::new(egui::RichText::new(label).size(36.0))
                             .min_size(egui::vec2(260.0, 180.0));
                         if ui.add(b).clicked() {
-                            send(key);
+                            tap_key(status, key);
                         }
                     }
                 });
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    for key in [RemoteKey::Space, RemoteKey::Escape] {
-                        let b = egui::Button::new(egui::RichText::new(key.label()).size(24.0))
+                    for (label, key) in [click, escape] {
+                        let b = egui::Button::new(egui::RichText::new(label).size(24.0))
                             .min_size(egui::vec2(260.0, 72.0));
                         if ui.add(b).clicked() {
-                            send(key);
+                            tap_key(status, key);
                         }
                     }
                 });

@@ -30,6 +30,7 @@ mod miracast;
 #[cfg(target_os = "linux")]
 mod pen;
 mod present;
+mod remote_input;
 mod scan;
 mod video;
 mod widgets;
@@ -238,6 +239,7 @@ pub fn run(
                     min_bitrate_kbps,
                     min_bitrate_note: None,
                     sampler: mirrorwire_proto::control::PenSampler::default(),
+                    remote: remote_input::RemoteInputState::default(),
                     pen_pressure: None,
                     fullscreen: false,
                     display_latency_ms: 0.0,
@@ -348,6 +350,8 @@ struct MirrorApp {
     min_bitrate_note: Option<String>,
     /// Stroke state and hover/move coalescing for the pen (`mirrorwire_proto::control`).
     sampler: mirrorwire_proto::control::PenSampler,
+    /// Keys, scroll and right/middle buttons forwarded while Pen is on (protocol 15).
+    remote: remote_input::RemoteInputState,
     /// Last pen/touch force seen while pen mode is on (`None`: no sensor, e.g. a mouse).
     pen_pressure: Option<u16>,
     fullscreen: bool,
