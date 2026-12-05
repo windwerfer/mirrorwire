@@ -32,6 +32,10 @@ mod pen;
 mod present;
 mod remote_input;
 mod scan;
+#[cfg(windows)]
+mod share;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod target_picker;
 mod video;
 mod widgets;
 use widgets::*;
@@ -268,6 +272,8 @@ pub fn run(
                     pen_rights_note: None,
                     firewall_fix: None,
                     capture,
+                    #[cfg(windows)]
+                    share: share::ShareList::default(),
                     cursor_tex: None,
                     cursor_rate: (Instant::now(), 0, 0.0),
                     miracast: None,
@@ -385,6 +391,9 @@ struct MirrorApp {
     firewall_fix: Option<Arc<Mutex<FirewallFix>>>,
     /// Presenter cursor mode and frame-rate cap (Quality panel).
     capture: CapturePrefs,
+    /// Windows presenter: the monitors and windows that can be shared (W4).
+    #[cfg(windows)]
+    share: share::ShareList,
     /// Viewer: texture of the separately sent cursor, by image id.
     cursor_tex: Option<(u32, egui::TextureHandle)>,
     /// Viewer: (window start, updates at start, updates/s) for the HUD.

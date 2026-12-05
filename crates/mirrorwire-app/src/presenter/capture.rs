@@ -18,6 +18,13 @@ pub struct CaptureCtl {
     pub(super) asked_cursor: CursorCapture,
     pub(super) asked_mode: CaptureMode,
     pub(super) asked_fps: u32,
+    /// Windows presenter (W4): the monitor or window the user chose, as saved in the settings
+    /// (opaque here; `mirrorwire-windows` reads it), and what the current source was opened
+    /// with. `None` = the main monitor.
+    pub(super) target: Option<String>,
+    pub(super) asked_target: Option<String>,
+    /// A line about the shared window (minimised), set by the Windows source.
+    pub(super) target_note: Option<String>,
     /// What the current source delivers.
     pub(super) active_cursor: CursorCapture,
     pub(super) cursor_note: Option<String>,
@@ -59,6 +66,9 @@ impl CaptureCtl {
             asked_cursor: CursorCapture::Embedded,
             asked_mode: prefs.mode,
             asked_fps: 0,
+            target: None,
+            asked_target: None,
+            target_note: None,
             active_cursor: CursorCapture::Embedded,
             cursor_note: None,
             remote_note: None,
@@ -91,6 +101,7 @@ impl CaptureCtl {
         self.wanted_cursor() != self.asked_cursor
             || self.prefs.mode != self.asked_mode
             || self.prefs.fps.request() != self.asked_fps
+            || self.target != self.asked_target
             || self.needs_input_restart()
     }
 
@@ -105,6 +116,8 @@ impl CaptureCtl {
             prefs: self.prefs,
             cursor_mode: self.active_cursor.mode(),
             cursor_note: self.cursor_note.clone(),
+            target: self.target.clone(),
+            target_note: self.target_note.clone(),
             remote_note: self.remote_note.clone(),
             input_problem: self.input_problem.clone(),
             remote_asking: self.remote_asking,
@@ -129,6 +142,12 @@ pub struct CaptureStatus {
     /// What the viewer actually gets.
     pub cursor_mode: CursorMode,
     pub cursor_note: Option<String>,
+    /// The chosen monitor or window (Windows presenter), as saved.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub target: Option<String>,
+    /// The shared window is minimised (Windows presenter).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub target_note: Option<String>,
     pub remote_note: Option<String>,
     /// Pen/key input is dropped and why (shown as a warning).
     pub input_problem: Option<String>,

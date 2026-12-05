@@ -110,6 +110,27 @@ impl PresenterHandle {
         }
     }
 
+    /// Windows presenter (W4): share another monitor or window (`None` = the main monitor).
+    /// `target` is the text `mirrorwire_windows::SavedTarget::to_setting` made. Saved for the
+    /// next start; the capture reopens without a dialog when it differs from the running one.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn set_target(&self, target: Option<String>) {
+        if let Err(e) =
+            mirrorwire_net::settings::save_capture_target(&self.config_dir, target.as_deref())
+        {
+            tracing::warn!("could not save the capture target: {e:#}");
+        }
+        let restart = {
+            let mut c = self.capture.lock_ok();
+            c.target = target;
+            c.needs_restart()
+        };
+        if restart {
+            tracing::info!("capture target changed; reopening the capture");
+            self.controls.request_source_restart();
+        }
+    }
+
     /// Switch the virtual uinput pen on or off for this session (D26). The caller passes
     /// `true` only when the system check passed; the saved setting is written separately.
     #[cfg(target_os = "linux")]
@@ -193,13 +214,15 @@ fn open_source(
     sink: &CursorSink,
     controls: &Controls,
 ) -> Result<Box<dyn FrameSource>> {
-    let (cursor, fps, mode, want_input) = {
-        let c = ctl.lock_ok();
+    let (cursor, fps, mode, want_input, target) = {
+        let mut c = ctl.lock_ok();
+        c.target_note = None;
         (
             c.wanted_cursor(),
             c.prefs.fps.request(),
             c.prefs.mode,
             c.want_input,
+            c.target.clone(),
         )
     };
     // Input (pen, remote keys in the capture session) only when the viewer switched its pen on,
@@ -221,7 +244,7 @@ fn open_source(
             }
         }
         #[cfg(any(target_os = "macos", windows))]
-        SourceKind::Portal => open_screen(fps, cursor, controls, ctl)?,
+        SourceKind::Portal => open_screen(fps, cursor, target.as_deref(), controls, ctl)?,
         #[cfg(not(any(target_os = "macos", windows)))]
         SourceKind::Portal => {
             let ctl_status = ctl.clone();
@@ -252,6 +275,7 @@ fn open_source(
     c.asked_cursor = cursor;
     c.asked_mode = mode;
     c.asked_fps = fps;
+    c.asked_target = target;
     c.active_cursor = source.cursor_capture();
     c.cursor_note = source.cursor_note();
     c.negotiated_fps = None;
@@ -326,6 +350,7 @@ fn input_remembered(_config_dir: &Path, _mode: mirrorwire_media::source::Capture
 fn open_screen(
     fps: u32,
     cursor: CursorCapture,
+    _target: Option<&str>,
     controls: &Controls,
     ctl: &Arc<Mutex<CaptureCtl>>,
 ) -> Result<Box<dyn FrameSource>> {
@@ -352,6 +377,7 @@ fn open_screen(
 fn open_screen(
     _fps: u32,
     cursor: CursorCapture,
+    target: Option<&str>,
     _controls: &Controls,
     ctl: &Arc<Mutex<CaptureCtl>>,
 ) -> Result<Box<dyn FrameSource>> {
@@ -361,10 +387,15 @@ fn open_screen(
     Ok(Box::new(mirrorwire_windows::ScreenSource::open(
         mirrorwire_windows::ScreenOptions {
             cursor,
-            monitor: None,
+            // Unreadable saved text is "nothing saved": the main monitor.
+            target: target.and_then(mirrorwire_windows::SavedTarget::parse),
             input_problem: {
                 let ctl = ctl.clone();
                 Arc::new(move |line| ctl.lock_ok().input_problem = line)
+            },
+            target_note: {
+                let ctl = ctl.clone();
+                Arc::new(move |line| ctl.lock_ok().target_note = line)
             },
         },
     )?))
@@ -998,6 +1029,7 @@ pub fn run(args: PresentArgs, config_dir: &Path) -> Result<()> {
     let attempts = Arc::new(Mutex::new(Vec::new()));
     let hud = Arc::new(Mutex::new(EncodeHudShim::default()));
     let ctl = Arc::new(Mutex::new(CaptureCtl::new(args.capture)));
+    ctl.lock_ok().target = mirrorwire_net::settings::capture_target_saved(config_dir);
     let ctl_print = ctl.clone();
     #[cfg(target_os = "linux")]
     let pen_config_dir = config_dir.to_path_buf();
@@ -1182,6 +1214,7 @@ pub fn spawn(
     let attempts = Arc::new(Mutex::new(Vec::new()));
     let hud = Arc::new(Mutex::new(EncodeHudShim::default()));
     let capture = Arc::new(Mutex::new(CaptureCtl::new(args.capture)));
+    capture.lock_ok().target = mirrorwire_net::settings::capture_target_saved(&config_dir);
     let handle_capture = capture.clone();
     let handle_config_dir = config_dir.clone();
     let initial_settings = settings.lock_ok().clone();
@@ -1579,6 +1612,20 @@ mod tests {
         c.asked_cursor = CursorCapture::Embedded;
         assert!(!c.needs_restart());
         c.prefs.fps = FpsPref::Max;
+        assert!(c.needs_restart());
+    }
+
+    #[test]
+    fn a_changed_capture_target_reopens_the_capture_once() {
+        let mut c = CaptureCtl::new(CapturePrefs::default());
+        c.asked_cursor = CursorCapture::Metadata;
+        c.asked_fps = 60;
+        assert!(!c.needs_restart());
+        c.target = Some("window:Notepad\tUntitled".into());
+        assert!(c.needs_restart());
+        c.asked_target = c.target.clone();
+        assert!(!c.needs_restart());
+        c.target = None; // back to the main monitor
         assert!(c.needs_restart());
     }
 
