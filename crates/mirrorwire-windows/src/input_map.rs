@@ -6,7 +6,8 @@
 
 use crate::coords::{normalise_virtual, virtual_desktop, wire_to_virtual_desktop};
 use crate::key_map::{win_key, WinKey};
-use crate::monitor::{MonitorId, MonitorInfo};
+use crate::monitor::{MonitorId, MonitorInfo, Rect};
+use crate::window::WindowState;
 use mirrorwire_proto::control::PointerPhase;
 use mirrorwire_proto::input::{clamp_scroll, HidKey, KeyPhase, PointerButton, SCROLL_NOTCH};
 
@@ -232,6 +233,14 @@ impl KeyState {
     }
 }
 
+/// What the pen and keys are mapped onto: the shared monitor, or (W4) the shared window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputTarget {
+    Monitor(MonitorId),
+    /// The `HWND` value of the shared window.
+    Window(isize),
+}
+
 /// Where a wire point lands: the captured monitor looked up by id in a fresh monitor list, then
 /// normalised over the virtual desktop. `None` when the monitor is gone (unplugged, asleep):
 /// input is dropped, never sent to another place (plan 5.3, rule 1.9).
@@ -242,14 +251,35 @@ pub fn pointer_target(
     y: u16,
 ) -> Option<(i32, i32)> {
     let monitor = monitors.iter().find(|m| &m.id == captured)?;
-    if monitor.rect.width == 0 || monitor.rect.height == 0 {
+    pointer_in_rect(monitors, monitor.rect, x, y)
+}
+
+/// Where a wire point lands inside `rect` (a monitor, or the shared window's rectangle),
+/// normalised over the virtual desktop of `monitors`. `None` for an empty rectangle or no
+/// monitors. A window partly off the desktop maps points onto the nearest desktop pixel.
+///
+/// **Unverified on hardware (W4):** whether `rect` is exactly what Windows.Graphics.Capture
+/// delivers for the window. `sys` passes the visible frame (`DWMWA_EXTENDED_FRAME_BOUNDS`), not
+/// `GetWindowRect`, which can include the invisible resize border; if the picture and the rect
+/// differ by a few pixels the hardware test will show it (the log prints both sizes).
+pub fn pointer_in_rect(monitors: &[MonitorInfo], rect: Rect, x: u16, y: u16) -> Option<(i32, i32)> {
+    if rect.width == 0 || rect.height == 0 {
         return None;
     }
     let desktop = virtual_desktop(monitors)?;
     Some(normalise_virtual(
-        wire_to_virtual_desktop(monitor.rect, x, y),
+        wire_to_virtual_desktop(rect, x, y),
         desktop,
     ))
+}
+
+/// The rectangle input maps onto for a window in `state`, `None` while it is gone or
+/// minimised (input is dropped and the window says so).
+pub fn window_input_rect(state: WindowState) -> Option<Rect> {
+    match state {
+        WindowState::Open(rect) => Some(rect),
+        WindowState::Gone | WindowState::Minimised => None,
+    }
 }
 
 /// The window line for blocked input (AGENTS.md 1.8). A hint: Windows does not say why
@@ -266,6 +296,11 @@ pub const BLOCKED_MESSAGE: &str =
 pub const MONITOR_GONE_MESSAGE: &str =
     "Pen input is paused: the shared monitor is no longer available (turned off or unplugged). \
      It resumes when the monitor is back.";
+
+/// The window line when the shared window cannot be mapped (W4).
+pub const WINDOW_GONE_MESSAGE: &str =
+    "Pen input is paused: the shared window is minimised or closed. It resumes when the window \
+     is restored.";
 
 /// Decides when the UIPI hint shows and clears, from `SendInput`'s answers.
 #[derive(Debug, Default)]
@@ -554,5 +589,102 @@ mod tests {
         assert!(BLOCKED_MESSAGE.starts_with("Hint:"));
         assert!(BLOCKED_MESSAGE.contains("administrator"));
         assert!(MONITOR_GONE_MESSAGE.contains("monitor"));
+    }
+
+    #[test]
+    fn pointer_in_a_window_covers_exactly_the_window_rectangle() {
+        let m = [mon("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, true)];
+        let window = Rect {
+            x: 960,
+            y: 540,
+            width: 801,
+            height: 401,
+        };
+        // Wire 0 is the window's first pixel (960, 540), 65535 its last (1760, 940).
+        let first = pointer_in_rect(&m, window, 0, 0).unwrap();
+        let last = pointer_in_rect(&m, window, 65535, 65535).unwrap();
+        assert_eq!(
+            first,
+            normalise_virtual((960, 540), virtual_desktop(&m).unwrap())
+        );
+        assert_eq!(
+            last,
+            normalise_virtual((1760, 940), virtual_desktop(&m).unwrap())
+        );
+        // The middle of the picture is the middle of the window.
+        let mid = pointer_in_rect(&m, window, 32768, 32768).unwrap();
+        assert_eq!(
+            mid,
+            normalise_virtual((1360, 740), virtual_desktop(&m).unwrap())
+        );
+    }
+
+    #[test]
+    fn a_window_on_a_second_monitor_with_a_negative_origin_maps_there() {
+        let m = [
+            mon("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, true),
+            mon("\\\\.\\DISPLAY2", -1280, -400, 1280, 1024, false),
+        ];
+        let window = Rect {
+            x: -1000,
+            y: -300,
+            width: 400,
+            height: 300,
+        };
+        let desktop = virtual_desktop(&m).unwrap();
+        assert_eq!(
+            pointer_in_rect(&m, window, 0, 0),
+            Some(normalise_virtual((-1000, -300), desktop))
+        );
+        assert_eq!(
+            pointer_in_rect(&m, window, 65535, 65535),
+            Some(normalise_virtual((-601, -1), desktop))
+        );
+    }
+
+    #[test]
+    fn a_window_partly_off_the_desktop_never_leaves_it() {
+        let m = [mon("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, true)];
+        let window = Rect {
+            x: 1800,
+            y: 1000,
+            width: 400,
+            height: 300,
+        };
+        let (nx, ny) = pointer_in_rect(&m, window, 65535, 65535).unwrap();
+        assert_eq!((nx, ny), (65535, 65535));
+    }
+
+    #[test]
+    fn an_empty_window_rectangle_or_no_monitor_drops_the_input() {
+        let m = [mon("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, true)];
+        let empty = Rect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 10,
+        };
+        assert_eq!(pointer_in_rect(&m, empty, 1, 1), None);
+        let some = Rect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
+        assert_eq!(pointer_in_rect(&[], some, 1, 1), None);
+    }
+
+    #[test]
+    fn only_an_open_window_takes_input() {
+        let r = Rect {
+            x: 1,
+            y: 2,
+            width: 3,
+            height: 4,
+        };
+        assert_eq!(window_input_rect(WindowState::Open(r)), Some(r));
+        assert_eq!(window_input_rect(WindowState::Minimised), None);
+        assert_eq!(window_input_rect(WindowState::Gone), None);
+        assert!(WINDOW_GONE_MESSAGE.contains("window"));
     }
 }

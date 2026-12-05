@@ -3,7 +3,9 @@
 
 use crate::gate::PresentGate;
 use crate::input_map::ProblemSink;
-use crate::monitor::{MonitorId, MonitorInfo};
+use crate::monitor::MonitorInfo;
+use crate::target::SavedTarget;
+use crate::window::WindowInfo;
 use anyhow::{bail, Result};
 use mirrorwire_media::frame::RawFrame;
 use mirrorwire_media::source::{CursorCapture, FrameSource};
@@ -18,13 +20,20 @@ pub fn monitors() -> Vec<MonitorInfo> {
     Vec::new()
 }
 
+/// No windows off Windows.
+pub fn shareable_windows() -> Vec<WindowInfo> {
+    Vec::new()
+}
+
 /// What the capture is asked for (see the Windows `ScreenOptions`).
 pub struct ScreenOptions {
     pub cursor: CursorCapture,
-    /// The monitor saved in settings, if any.
-    pub monitor: Option<MonitorId>,
+    /// The monitor or window saved in settings, if any.
+    pub target: Option<SavedTarget>,
     /// Told about blocked or paused pen/key input: `Some(text)` to show, `None` to clear.
     pub input_problem: ProblemSink,
+    /// Told about the shared window (minimised, closed): `Some(text)` to show, `None` to clear.
+    pub target_note: ProblemSink,
 }
 
 pub struct ScreenSource;

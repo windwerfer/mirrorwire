@@ -4,10 +4,13 @@
 
 use crate::capture::{self, Event};
 use crate::gate::{gate_for, Facts, PresentGate};
+use crate::input_map::InputTarget;
 use crate::input_map::ProblemSink;
-use crate::monitor::{MonitorId, MonitorInfo};
+use crate::monitor::MonitorInfo;
 use crate::plan::{plan, CaptureRequest};
 use crate::sys;
+use crate::target::{Planned, SavedTarget};
+use crate::window::{accept_all, WatchAction, WindowInfo, WindowWatch};
 use anyhow::{anyhow, bail, Result};
 use crossbeam_channel::{bounded, Receiver, RecvTimeoutError, Sender};
 use mirrorwire_media::frame::{PixelFormat, RawFrame};
@@ -16,28 +19,37 @@ use mirrorwire_proto::clock::now_us;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Foundation::Metadata::ApiInformation;
 use windows::Graphics::Capture::GraphicsCaptureSession;
 
 /// How long `open` waits for the capture thread to report.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often the capture thread looks at the shared window's state.
+const WATCH_EVERY: Duration = Duration::from_millis(250);
 /// Frames waiting for the pipeline; a late frame is worse than a missed one.
 const QUEUE: usize = 2;
 
 /// What the capture is asked for.
 pub struct ScreenOptions {
     pub cursor: CursorCapture,
-    /// The monitor saved in settings, if any.
-    pub monitor: Option<MonitorId>,
+    /// The monitor or window saved in settings, if any.
+    pub target: Option<SavedTarget>,
     /// Told about blocked or paused pen/key input: `Some(text)` to show, `None` to clear.
     pub input_problem: ProblemSink,
+    /// Told about the shared window (minimised): `Some(text)` to show, `None` to clear.
+    pub target_note: ProblemSink,
 }
 
 /// Every monitor Windows lists.
 pub fn monitors() -> Vec<MonitorInfo> {
     sys::monitors::enumerate()
+}
+
+/// Every top-level window worth sharing (W4), top of the z-order first. Needs no apartment.
+pub fn shareable_windows() -> Vec<WindowInfo> {
+    accept_all(sys::windows::enumerate())
 }
 
 /// Can this PC present? Decided from the real OS facts (see `gate`). The WinRT calls run on a
@@ -70,7 +82,7 @@ pub fn present_gate() -> PresentGate {
 
 struct Started {
     describe: String,
-    monitor: MonitorId,
+    input_target: InputTarget,
     cursor: CursorCapture,
     cursor_note: Option<String>,
     notes: Vec<String>,
@@ -137,7 +149,7 @@ impl ScreenSource {
         match ready_rx.recv_timeout(OPEN_TIMEOUT) {
             Ok(Ok(info)) => {
                 let (input, input_note) =
-                    match crate::input::spawn(info.monitor.clone(), input_problem) {
+                    match crate::input::spawn(info.input_target.clone(), input_problem) {
                         Ok(tx) => (Some(tx), None),
                         Err(e) => {
                             tracing::warn!("input thread: {e}");
@@ -207,11 +219,15 @@ fn capture_thread(
     for m in &monitors {
         tracing::info!("monitor: {}", m.label());
     }
+    let windows = match &options.target {
+        Some(SavedTarget::Window(_)) => shareable_windows(),
+        _ => Vec::new(),
+    };
     let request = CaptureRequest {
         cursor: options.cursor,
-        monitor: options.monitor,
+        target: options.target,
     };
-    let start = match plan(&request, &monitors) {
+    let start = match plan(&request, &monitors, &windows) {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
@@ -223,19 +239,38 @@ fn capture_thread(
     let describe = format!(
         "{} ({}; GPU {}; BGRA, cursor {})",
         backend.describe(),
-        start.monitor.label(),
+        start.target.label(),
         gpu.description,
         start.cursor_capture.as_str()
     );
     tracing::info!("capture: {describe}");
     let _ = ready.send(Ok(Started {
         describe,
-        monitor: start.monitor.id.clone(),
+        input_target: match &start.target {
+            Planned::Monitor(m) => InputTarget::Monitor(m.id.clone()),
+            Planned::Window(w) => InputTarget::Window(w.handle),
+        },
         cursor: start.cursor_capture,
         cursor_note: start.cursor_note.clone(),
         notes: start.notes.clone(),
     }));
+    // A shared window can be minimised (no frames then) or closed; look at it now and then.
+    let watched = match &start.target {
+        Planned::Window(w) => Some(w.handle),
+        Planned::Monitor(_) => None,
+    };
+    let mut watch = WindowWatch::default();
+    let mut last_look = Instant::now();
     while !shared.stop.load(Ordering::Acquire) {
+        if let Some(handle) = watched.filter(|_| last_look.elapsed() >= WATCH_EVERY) {
+            last_look = Instant::now();
+            match watch.observe(sys::windows::state(handle)) {
+                WatchAction::Nothing => {}
+                WatchAction::Show(text) => (options.target_note)(Some(text.to_string())),
+                WatchAction::Clear => (options.target_note)(None),
+                WatchAction::End(why) => return shared.end(why.to_string()),
+            }
+        }
         let acquired = match backend.acquire(Duration::from_millis(100)) {
             Ok(Event::Frame(a)) => a,
             Ok(Event::Idle) => continue,

@@ -1,10 +1,12 @@
-//! Windows.Graphics.Capture backend: monitor item, free-threaded frame pool, polling the newest
+//! Windows.Graphics.Capture backend: monitor or window item, free-threaded frame pool, polling the newest
 //! frame. Safe code only; the item and the texture access are in `sys/`.
 
 use super::{Acquired, Backend, Event};
 use crate::handoff::{SizeAction, SizeTracker};
 use crate::plan::StartPlan;
 use crate::sys::{self, device::Gpu};
+use crate::target::Planned;
+use crate::window::WINDOW_CLOSED_MESSAGE;
 use anyhow::{anyhow, Context as _, Result};
 use crossbeam_channel::{bounded, Receiver, RecvTimeoutError};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,17 +35,40 @@ pub struct Wgc {
     device: IDirect3DDevice,
     signal: Receiver<()>,
     closed: Arc<AtomicBool>,
+    /// What the window says when the item closes (a monitor or a window).
+    gone_text: &'static str,
     tracker: SizeTracker,
     label: String,
 }
 
 impl Wgc {
     pub fn start(gpu: &Gpu, plan: &StartPlan) -> Result<Self> {
-        let item = sys::item::for_monitor(plan.monitor.handle)?;
-        let size = item.Size().context("could not read the monitor size")?;
+        let (item, gone_text) = match &plan.target {
+            Planned::Monitor(m) => (sys::item::for_monitor(m.handle)?, MONITOR_GONE),
+            Planned::Window(w) => (sys::item::for_window(w.handle)?, WINDOW_CLOSED_MESSAGE),
+        };
+        let size = item
+            .Size()
+            .context("could not read the size of the shared item")?;
+        if size.Width <= 0 || size.Height <= 0 {
+            anyhow::bail!("Windows reports an empty size for what should be shared; if it is a window, restore it if it is minimised and try again");
+        }
         let pool =
             Direct3D11CaptureFramePool::CreateFreeThreaded(&gpu.winrt, FORMAT, POOL_BUFFERS, size)
                 .context("could not create the capture frame pool")?;
+        if let Planned::Window(w) = &plan.target {
+            // Hardware test W4 (plan 5.3): input is mapped onto the rectangle below, so it must
+            // equal the size of the picture; the log shows whether the border/shadow is in it.
+            tracing::info!(
+                "window capture: item {}x{}, window rectangle {}x{} at {},{}",
+                size.Width,
+                size.Height,
+                w.rect.width,
+                w.rect.height,
+                w.rect.x,
+                w.rect.y
+            );
+        }
         let (tx, signal) = bounded::<()>(1);
         pool.FrameArrived(
             &TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |_, _| {
@@ -61,7 +86,7 @@ impl Wgc {
                 Ok(())
             }),
         )
-        .context("could not subscribe to the monitor closing")?;
+        .context("could not subscribe to the capture item closing")?;
         let session = pool
             .CreateCaptureSession(&item)
             .context("could not create the capture session")?;
@@ -80,8 +105,9 @@ impl Wgc {
             device: gpu.winrt.clone(),
             signal,
             closed,
+            gone_text,
             tracker: SizeTracker::new((width, height)),
-            label: format!("{} {}", plan.backend.label(), plan.monitor.label()),
+            label: format!("{} {}", plan.backend.label(), plan.target.label()),
         })
     }
 
@@ -98,7 +124,7 @@ impl Wgc {
 impl Backend for Wgc {
     fn acquire(&mut self, timeout: Duration) -> Result<Event> {
         if self.closed.load(Ordering::Acquire) {
-            return Ok(Event::Ended(MONITOR_GONE.to_string()));
+            return Ok(Event::Ended(self.gone_text.to_string()));
         }
         match self.signal.recv_timeout(timeout) {
             Ok(()) => {}
@@ -132,7 +158,7 @@ impl Backend for Wgc {
                             Height: size.Height,
                         },
                     )
-                    .context("could not resize the capture to the new monitor size")?;
+                    .context("could not resize the capture to the new size")?;
             }
         }
         let texture = sys::readback::texture_of(&frame.Surface().context("frame has no surface")?)?;
