@@ -116,6 +116,7 @@ impl Injector {
                 }
             }
             RemoteInput::Scroll { .. } => self.unmapped("scrolling"),
+            RemoteInput::Text(_) => self.unmapped("typed text"),
             RemoteInput::Pointer { button, phase, .. }
                 if button != PointerButton::Left && phase != PointerPhase::Move =>
             {

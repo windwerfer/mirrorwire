@@ -58,6 +58,55 @@ pub enum InputEvent {
     Wheel { horizontal: bool, delta: i32 },
     /// `KEYBDINPUT` for a physical key (`key_map`).
     Key { key: WinKey, release: bool },
+    /// `KEYBDINPUT` with `KEYEVENTF_UNICODE`: `wScan` is one UTF-16 code unit, `wVk` 0.
+    /// Typed text (protocol 16); a character outside the BMP is two of these.
+    Unit { unit: u16, release: bool },
+}
+
+/// The events that type `text` (protocol 16): each UTF-16 code unit goes down and up in turn
+/// (`KEYEVENTF_UNICODE`; a surrogate pair is two units, high first), except that `\n` and `\t`
+/// are the Enter and Tab keys, because an application reads those as keys, not as characters.
+/// Nothing stays held.
+pub fn text_events(text: &str) -> Vec<InputEvent> {
+    const ENTER: HidKey = HidKey::ENTER;
+    const TAB: HidKey = HidKey::TAB;
+    let mut events = Vec::new();
+    let mut push = |down: InputEvent, up: InputEvent| {
+        events.push(down);
+        events.push(up);
+    };
+    for c in text.chars() {
+        let key = match c {
+            '\n' => Some(ENTER),
+            '\t' => Some(TAB),
+            _ => None,
+        };
+        if let Some(key) = key {
+            let key = win_key(key);
+            push(
+                InputEvent::Key {
+                    key,
+                    release: false,
+                },
+                InputEvent::Key { key, release: true },
+            );
+        } else if !c.is_control() {
+            let mut buf = [0u16; 2];
+            for &unit in c.encode_utf16(&mut buf).iter() {
+                push(
+                    InputEvent::Unit {
+                        unit,
+                        release: false,
+                    },
+                    InputEvent::Unit {
+                        unit,
+                        release: true,
+                    },
+                );
+            }
+        }
+    }
+    events
 }
 
 /// Tracks which buttons are held, so a stray release (its press was dropped) sends nothing and
@@ -686,5 +735,45 @@ mod tests {
         assert_eq!(window_input_rect(WindowState::Minimised), None);
         assert_eq!(window_input_rect(WindowState::Gone), None);
         assert!(WINDOW_GONE_MESSAGE.contains("window"));
+    }
+
+    #[test]
+    fn text_is_utf16_units_down_and_up_with_enter_and_tab_as_keys() {
+        let unit = |u: u16| {
+            [
+                InputEvent::Unit {
+                    unit: u,
+                    release: false,
+                },
+                InputEvent::Unit {
+                    unit: u,
+                    release: true,
+                },
+            ]
+        };
+        assert_eq!(text_events("aä"), [unit(0x61), unit(0xE4)].concat());
+        // U+1F600 is the surrogate pair D83D DE00: two events pairs, high first.
+        assert_eq!(text_events("😀"), [unit(0xD83D), unit(0xDE00)].concat());
+        assert_eq!(text_events("ll"), [unit(0x6C), unit(0x6C)].concat());
+        let enter = win_key(HidKey::ENTER);
+        assert_eq!(
+            text_events("\n")[..],
+            [
+                InputEvent::Key {
+                    key: enter,
+                    release: false
+                },
+                InputEvent::Key {
+                    key: enter,
+                    release: true
+                }
+            ]
+        );
+        assert_eq!(text_events("\t").len(), 2);
+        assert!(matches!(text_events("\t")[0], InputEvent::Key { .. }));
+        // Other controls are never typed; a whole message stays bounded: 64 astral
+        // characters are 64 * 2 units * 2 events.
+        assert!(text_events("\x1b\0\r").is_empty());
+        assert_eq!(text_events(&"😀".repeat(64)).len(), 256);
     }
 }

@@ -1,14 +1,15 @@
 //! Site 6 (W2, widened in W3 without a new `unsafe`): `SendInput`, the only call that injects
-//! input: pointer, buttons, wheel, keys.
+//! input: pointer, buttons, wheel, keys, typed Unicode text (W3, protocol 16: no new `unsafe`).
 
 use crate::input_map::{InputEvent, MouseButton};
 use crate::key_map::KeyCode;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE,
-    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
-    MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-    MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
+    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS,
+    VIRTUAL_KEY,
 };
 
 /// At most this many events per call: sixteen held keys and three buttons released together
@@ -60,6 +61,25 @@ fn to_input(event: InputEvent) -> INPUT {
                 MOUSEEVENTF_WHEEL
             },
         ),
+        // `KEYEVENTF_UNICODE`: `wScan` is a UTF-16 code unit and `wVk` must be 0 (KEYBDINPUT).
+        InputEvent::Unit { unit, release } => {
+            let mut flags = KEYEVENTF_UNICODE;
+            if release {
+                flags |= KEYEVENTF_KEYUP;
+            }
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0),
+                        wScan: unit,
+                        dwFlags: flags,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            }
+        }
         InputEvent::Key { key, release } => {
             let mut flags = KEYBD_EVENT_FLAGS(0);
             let (vk, scan) = match key.code {

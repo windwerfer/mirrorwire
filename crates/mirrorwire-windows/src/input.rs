@@ -7,9 +7,9 @@
 //! (HANDOFF 2025-11-25, owner report t316u).
 
 use crate::input_map::{
-    pointer_in_rect, pointer_target, window_input_rect, BlockedHint, InputEvent, InputTarget,
-    KeyState, PointerState, ProblemSink, WheelState, BLOCKED_MESSAGE, MONITOR_GONE_MESSAGE,
-    WINDOW_GONE_MESSAGE,
+    pointer_in_rect, pointer_target, text_events, window_input_rect, BlockedHint, InputEvent,
+    InputTarget, KeyState, PointerState, ProblemSink, WheelState, BLOCKED_MESSAGE,
+    MONITOR_GONE_MESSAGE, WINDOW_GONE_MESSAGE,
 };
 use crate::monitor::MonitorInfo;
 use crate::sys;
@@ -20,6 +20,8 @@ use tokio::sync::mpsc;
 
 /// Capacity of the channel from the presenter's route (drops when full).
 const QUEUE: usize = 64;
+/// Typed-text events handed to `SendInput` per call (`sys::input::MAX_EVENTS`).
+const TEXT_EVENTS_PER_CALL: usize = 32;
 /// How long a monitor list is reused (a resolution change shows up within this time).
 const MONITORS_FRESH: Duration = Duration::from_millis(500);
 /// How long the shared window's rectangle is reused (a moved window shows up within this time;
@@ -92,6 +94,12 @@ impl Injector {
                 let events = self.wheel.push(dx, dy);
                 if !events.is_empty() {
                     self.send(&events);
+                }
+            }
+            RemoteInput::Text(text) => {
+                // Up to 256 events for 64 astral characters; `send` takes 32 at a time.
+                for chunk in text_events(text.as_str()).chunks(TEXT_EVENTS_PER_CALL) {
+                    self.send(chunk);
                 }
             }
             RemoteInput::Pointer {
