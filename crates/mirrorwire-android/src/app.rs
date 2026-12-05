@@ -34,6 +34,7 @@ pub fn run(app: AndroidApp) {
         env!("CARGO_PKG_VERSION"),
         data_dir.display()
     );
+    let remote_app = app.clone();
     let options = eframe::NativeOptions {
         android_app: Some(app),
         ..Default::default()
@@ -41,7 +42,7 @@ pub fn run(app: AndroidApp) {
     let result = eframe::run_native(
         "MirrorWire",
         options,
-        Box::new(move |cc| Ok(Box::new(ViewerApp::new(cc, data_dir)?))),
+        Box::new(move |cc| Ok(Box::new(ViewerApp::new(cc, data_dir, remote_app)?))),
     );
     if let Err(e) = result {
         tracing::error!("eframe: {e}");
@@ -88,6 +89,8 @@ struct ViewerApp {
     sampler: mirrorwire_proto::control::PenSampler,
     /// Last pen/touch force seen while pen mode is on (`None`: the device reports none).
     pen_pressure: Option<u16>,
+    /// Finger gestures, key row and soft keyboard of the remote mode (protocol 16).
+    remote: crate::remote_ui::RemoteUi,
     last_uri_check: Instant,
     /// Texture of the separately sent cursor, by image id.
     cursor_tex: Option<(u32, egui::TextureHandle)>,
@@ -105,6 +108,7 @@ impl ViewerApp {
     fn new(
         cc: &eframe::CreationContext<'_>,
         data_dir: PathBuf,
+        remote_app: AndroidApp,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         cc.egui_ctx
             .set_pixels_per_point(cc.egui_ctx.pixels_per_point().max(2.0));
@@ -180,6 +184,7 @@ impl ViewerApp {
             min_bitrate_note: None,
             sampler: mirrorwire_proto::control::PenSampler::default(),
             pen_pressure: None,
+            remote: crate::remote_ui::RemoteUi::new(remote_app),
             last_uri_check: Instant::now() - Duration::from_secs(1),
             cursor_tex: None,
             gpu,
@@ -511,7 +516,24 @@ impl ViewerApp {
                 }
             }
         }
-        if !finger_pending && (!menu_was_open || self.sampler.is_down()) {
+        // Remote mode (Pen on): finger gestures and keys (protocol 16). A finger gesture owns the
+        // pointer while it lasts; the stylus and a mouse keep the immediate pointer below.
+        let row_rect = if self.pen_mode && self.view_mode != ViewMode::Remote {
+            self.remote.row_ui(ui, rect, status)
+        } else {
+            egui::Rect::NOTHING
+        };
+        let mut fingers_own = false;
+        if self.pen_mode && !menu_was_open && !finger_pending {
+            let blocked = [row_rect, chrome::corner_zone(rect, CORNER_TOP)];
+            fingers_own = self
+                .remote
+                .fingers(ui.ctx(), picture_rect, status, &blocked);
+            self.remote.keys(ui.ctx(), status);
+        } else if !self.pen_mode {
+            self.remote.reset(status);
+        }
+        if !finger_pending && !fingers_own && (!menu_was_open || self.sampler.is_down()) {
             self.send_pen(ui.ctx(), &response, picture_rect, status);
         }
         self.draw_pen_mark(ui.ctx(), ui, &response, picture_rect);
@@ -584,8 +606,16 @@ impl ViewerApp {
             let row_w = bw * keys.len() as f32 + gap * (keys.len() as f32 - 1.0);
             let row_x = (rect.center().x - row_w / 2.0).max(rect.left() + 4.0);
             for (i, (label, key)) in keys.into_iter().enumerate() {
+                let lift = if row_rect.width() > 0.0 {
+                    row_rect.height()
+                } else {
+                    0.0
+                };
                 let r = egui::Rect::from_min_size(
-                    egui::pos2(row_x + i as f32 * (bw + gap), rect.bottom() - bh - 24.0),
+                    egui::pos2(
+                        row_x + i as f32 * (bw + gap),
+                        rect.bottom() - bh - 24.0 - lift,
+                    ),
                     egui::vec2(bw, bh),
                 );
                 let label = egui::RichText::new(label).size(22.0);
@@ -625,6 +655,9 @@ impl ViewerApp {
                 pen_only_changed = ui
                     .checkbox(&mut pen_only, text("Pen only (ignore fingers)"))
                     .changed();
+                if self.pen_mode {
+                    ui.checkbox(&mut self.remote.row_open, text("Key row and keyboard"));
+                }
                 powerpoint_changed = ui
                     .checkbox(&mut overlay.powerpoint, text("PowerPoint mode"))
                     .changed();
@@ -745,7 +778,11 @@ fn install_pen_filter() -> Arc<Mutex<mirrorwire_proto::pen_only::PenOnlyFilter>>
                     release: Vec::new(),
                 }
             }
-            Some(TouchPhase::Started) => Edge::Start,
+            Some(TouchPhase::Started) => {
+                crate::remote_ui::LAST_TOUCH_IS_STYLUS
+                    .store(s.stylus, std::sync::atomic::Ordering::Relaxed);
+                Edge::Start
+            }
             Some(TouchPhase::Moved) => Edge::Move,
             Some(TouchPhase::Ended) => Edge::End,
             Some(TouchPhase::Cancelled) => Edge::Cancel,

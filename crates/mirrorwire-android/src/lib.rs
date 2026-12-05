@@ -30,6 +30,8 @@ mod codec;
 #[allow(unsafe_code)]
 mod gpu;
 #[cfg(target_os = "android")]
+mod remote_ui;
+#[cfg(target_os = "android")]
 mod session;
 
 /// Entry point called by android-activity's NativeActivity glue.

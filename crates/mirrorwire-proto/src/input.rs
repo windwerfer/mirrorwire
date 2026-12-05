@@ -30,6 +30,7 @@ impl HidKey {
     pub const SPACE: HidKey = HidKey(0x2C);
     pub const ESCAPE: HidKey = HidKey(0x29);
     pub const ENTER: HidKey = HidKey(0x28);
+    pub const DELETE: HidKey = HidKey(0x4C);
     pub const BACKSPACE: HidKey = HidKey(0x2A);
     pub const TAB: HidKey = HidKey(0x2B);
     pub const DOWN_ARROW: HidKey = HidKey(0x51);
@@ -295,6 +296,7 @@ mod tests {
             HidKey::SPACE,
             HidKey::ESCAPE,
             HidKey::ENTER,
+            HidKey::DELETE,
             HidKey::BACKSPACE,
             HidKey::TAB,
             HidKey::DOWN_ARROW,
