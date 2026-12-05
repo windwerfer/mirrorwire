@@ -2,6 +2,7 @@
 //! (hello, pairing, keyframe requests, clock pings); video goes out as
 //! unreliable datagrams so a lost packet never stalls later frames.
 
+mod input_gate;
 mod link;
 mod presenter;
 mod viewer;
@@ -78,6 +79,7 @@ pub fn ms(later_us: u64, earlier_us: u64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use super::input_gate::InputGate;
     use super::*;
     use crate::diag::{no_answer_message, ConnectTrace};
     use crate::identity::Identity;
@@ -102,7 +104,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mirrorwire-cursor60-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let presenter_id = Identity::generate().unwrap();
-        let (cursor_tx, cursor_rx) = mpsc::channel(256);
+        let (cursor_tx, cursor_rx) = mpsc::channel(1024);
         let presenter = Presenter::start(
             &presenter_id,
             PresenterConfig {
@@ -496,24 +498,28 @@ mod tests {
         )
         .await
         .unwrap();
-        viewer.send_pointer(PointerPhase::Down, 10, 20, Some(1000));
-        viewer.send_pointer(PointerPhase::Move, 30, 40, Some(65535));
-        viewer.send_pointer(PointerPhase::Up, 30, 40, None);
+        use mirrorwire_proto::input::PointerButton::{Left, Right};
+        viewer.send_pointer(PointerPhase::Down, Right, 10, 20, Some(1000));
+        viewer.send_pointer(PointerPhase::Move, Left, 30, 40, Some(65535));
+        viewer.send_pointer(PointerPhase::Up, Right, 30, 40, None);
         for want in [
             RemoteInput::Pointer {
                 phase: PointerPhase::Down,
+                button: Right,
                 x: 10,
                 y: 20,
                 pressure: Some(1000),
             },
             RemoteInput::Pointer {
                 phase: PointerPhase::Move,
+                button: Left,
                 x: 30,
                 y: 40,
                 pressure: Some(65535),
             },
             RemoteInput::Pointer {
                 phase: PointerPhase::Up,
+                button: Right,
                 x: 30,
                 y: 40,
                 pressure: None,
@@ -535,7 +541,7 @@ mod tests {
     async fn pointer_moves_keep_60_hz_behind_a_saturated_video_path() {
         use mirrorwire_proto::control::{PointerPhase, RemoteInput};
         let dir = std::env::temp_dir().join(format!("mirrorwire-ptr-prio-{}", std::process::id()));
-        let (tx, mut rx) = mpsc::channel(256);
+        let (tx, mut rx) = mpsc::channel(1024);
         let (presenter, id) = test_presenter_with(&dir, FecMode::Off, Some(tx));
         let viewer = ViewerSession::connect_traced(
             &Identity::generate().unwrap(),
@@ -572,7 +578,13 @@ mod tests {
         for i in 0..n {
             tick.tick().await;
             sent.push(Instant::now());
-            viewer.send_pointer(PointerPhase::Move, i, i, Some(0));
+            viewer.send_pointer(
+                PointerPhase::Move,
+                mirrorwire_proto::input::PointerButton::Left,
+                i,
+                i,
+                Some(0),
+            );
         }
         let mut worst = Duration::ZERO;
         for i in 0..n {
@@ -618,8 +630,9 @@ mod tests {
         .await
         .unwrap();
         for _ in 0..5 {
-            viewer.send_pointer(PointerPhase::Down, 10, 20, None);
-            viewer.send_pointer(PointerPhase::Up, 10, 20, None);
+            let left = mirrorwire_proto::input::PointerButton::Left;
+            viewer.send_pointer(PointerPhase::Down, left, 10, 20, None);
+            viewer.send_pointer(PointerPhase::Up, left, 10, 20, None);
         }
         // Longer than the viewer-silent threshold: the viewer keeps pinging meanwhile.
         tokio::time::sleep(link::VIEWER_SILENT + Duration::from_millis(700)).await;
@@ -785,9 +798,75 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn remote_taps_reach_the_presenter_and_are_rate_limited() {
-        use mirrorwire_proto::control::{RemoteInput, RemoteKey};
+    async fn keys_reach_the_presenter_validated_and_rate_limited() {
+        use mirrorwire_proto::control::RemoteInput;
+        use mirrorwire_proto::input::{HidKey, KeyPhase};
         let dir = std::env::temp_dir().join(format!("mirrorwire-remote-{}", std::process::id()));
+        let (tx, mut rx) = mpsc::channel(1024);
+        let (presenter, id) = test_presenter_with(&dir, FecMode::Off, Some(tx));
+        let viewer = ViewerSession::connect_traced(
+            &Identity::generate().unwrap(),
+            &target_of(&presenter, &id),
+            "t",
+            test_display(),
+            &ConnectTrace::new(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        // An unaccepted usage (Power) is dropped before it reaches the injector.
+        viewer.send_key(KeyPhase::Down, 0x66);
+        for i in 0..200u32 {
+            viewer.send_key(KeyPhase::Down, 0x04 + (i % 20) as u8);
+            viewer.send_key(KeyPhase::Up, 0x04 + (i % 20) as u8);
+        }
+        let first = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap();
+        assert_eq!(
+            first,
+            Some(RemoteInput::Key {
+                phase: KeyPhase::Down,
+                key: HidKey::new(0x04).unwrap()
+            })
+        );
+        // Let the rest arrive, then count: a flood of presses is cut to the per-second limit,
+        // and every release that belongs to an accepted press gets through.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let (mut downs, mut ups) = (1, 0);
+        while let Ok(i) = rx.try_recv() {
+            match i {
+                RemoteInput::Key {
+                    phase: KeyPhase::Down,
+                    ..
+                } => downs += 1,
+                RemoteInput::Key {
+                    phase: KeyPhase::Up,
+                    ..
+                } => ups += 1,
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert!(
+            (1..=InputGate::KEY_DOWNS_PER_SECOND as usize + 1).contains(&downs),
+            "{downs} presses got through"
+        );
+        assert_eq!(ups, 200, "releases are never refused");
+    }
+
+    async fn next(
+        rx: &mut mpsc::Receiver<mirrorwire_proto::control::RemoteInput>,
+    ) -> Option<mirrorwire_proto::control::RemoteInput> {
+        tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn scroll_is_clamped_and_a_vanished_viewer_releases_what_it_held() {
+        use mirrorwire_proto::control::RemoteInput;
+        use mirrorwire_proto::input::{KeyPhase, MAX_SCROLL_UNITS};
+        let dir = std::env::temp_dir().join(format!("mirrorwire-scroll-{}", std::process::id()));
         let (tx, mut rx) = mpsc::channel(64);
         let (presenter, id) = test_presenter_with(&dir, FecMode::Off, Some(tx));
         let viewer = ViewerSession::connect_traced(
@@ -800,20 +879,27 @@ mod tests {
         )
         .await
         .unwrap();
-        for _ in 0..40 {
-            viewer.send_remote_key(RemoteKey::Next);
-        }
-        let first = tokio::time::timeout(Duration::from_secs(5), rx.recv())
-            .await
-            .unwrap();
-        assert_eq!(first, Some(RemoteInput::Key(RemoteKey::Next)));
-        // Let the rest arrive, then count: a flood is cut to the per-second limit.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let mut n = 1;
-        while rx.try_recv().is_ok() {
-            n += 1;
-        }
-        assert!((1..=10).contains(&n), "{n} taps got through");
+        viewer.send_scroll(i16::MIN, i16::MAX);
+        viewer.send_scroll(0, 0);
+        viewer.send_key(KeyPhase::Down, 0xE0);
+        assert_eq!(
+            next(&mut rx).await,
+            Some(RemoteInput::Scroll {
+                dx: -MAX_SCROLL_UNITS,
+                dy: MAX_SCROLL_UNITS
+            }),
+            "a hostile magnitude is clamped; the empty scroll is dropped"
+        );
+        assert!(matches!(
+            next(&mut rx).await,
+            Some(RemoteInput::Key {
+                phase: KeyPhase::Down,
+                ..
+            })
+        ));
+        // Ctrl is held when the viewer disappears: the injector is told to let go.
+        viewer.close();
+        assert_eq!(next(&mut rx).await, Some(RemoteInput::ReleaseAll));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

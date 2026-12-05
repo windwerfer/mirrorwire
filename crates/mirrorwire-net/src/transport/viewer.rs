@@ -179,22 +179,31 @@ impl ViewerSession {
         });
     }
 
-    /// Tap a presenter-remote button (`remote_key`, protocol 9).
-    pub fn send_remote_key(&self, key: mirrorwire_proto::control::RemoteKey) {
-        let _ = self.control.send(Control::RemoteKey { key });
+    /// A physical key went down or up (`key`, protocol 15); `usage` is a USB HID Keyboard/
+    /// Keypad-page usage ([`mirrorwire_proto::input::HidKey`]).
+    pub fn send_key(&self, phase: mirrorwire_proto::input::KeyPhase, usage: u8) {
+        let _ = self.control.send(Control::Key { phase, usage });
     }
 
-    /// Pen/finger as an absolute pointer on the presenter (`pointer`, protocol 11); `x`/`y`
-    /// are 0..=65535 inside the picture, `pressure` 0..=65535 or `None` without a sensor.
+    /// Scroll (`scroll`, protocol 15), 120 units per wheel notch, positive = down/right.
+    pub fn send_scroll(&self, dx: i16, dy: i16) {
+        let _ = self.control.send(Control::Scroll { dx, dy });
+    }
+
+    /// Pen/finger/mouse as an absolute pointer on the presenter (`pointer`, protocol 15);
+    /// `x`/`y` are 0..=65535 inside the picture, `pressure` 0..=65535 or `None` without a
+    /// sensor, `button` the button a `down`/`up` presses (`left` for a `move`).
     pub fn send_pointer(
         &self,
         phase: mirrorwire_proto::control::PointerPhase,
+        button: mirrorwire_proto::input::PointerButton,
         x: u16,
         y: u16,
         pressure: Option<u16>,
     ) {
         let _ = self.control.send(Control::Pointer {
             phase,
+            button,
             x,
             y,
             pressure,

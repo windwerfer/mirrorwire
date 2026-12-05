@@ -1,5 +1,6 @@
 //! Presenter side: accept viewers, check pairing, send video and cursor.
 
+use super::input_gate::InputGate;
 use super::link::{rate_summary, LinkControl, LinkState, Peer};
 use super::{ms, read_body, read_msg, transport_config, version_mismatch, write_msg};
 use crate::diag::{push_attempt, IncomingAttempt};
@@ -15,6 +16,7 @@ use mirrorwire_proto::control::{
 use mirrorwire_proto::cursor::{CursorEvent, CursorImage, PointerUpdate};
 use mirrorwire_proto::fec::FecMode;
 use mirrorwire_proto::fragment::{fragment, FrameTiming, PacketHeader};
+use mirrorwire_proto::input::{clamp_scroll, KeyPhase};
 use mirrorwire_proto::nack::{Nack, ResendWindow};
 use mirrorwire_proto::rate::pace_spread_us;
 use mirrorwire_proto::stats::StageStats;
@@ -391,7 +393,7 @@ async fn handle_viewer(incoming: quinn::Incoming, shared: Arc<SessionShared>) ->
     // one, its first request is answered at once (a pre-armed gate cost
     // ~0.5 s of black at startup in the loopback).
     let mut keyframe_gate = KeyframeGate::default();
-    let mut remote_gate = TapGate::default();
+    let mut input_gate = InputGate::default();
     let mut pointer_gate = PointerGate::default();
     // Own budget, so Pen on/off never eats the remote keys' taps.
     let mut pen_mode_gate = TapGate::default();
@@ -440,25 +442,43 @@ async fn handle_viewer(incoming: quinn::Incoming, shared: Arc<SessionShared>) ->
                     shared.fec.on_report(loss_permille, recovered, unrecoverable, queue, rx_kbps, window_ms);
                 }
                 Control::Bottleneck { stage, rating } => shared.fec.on_viewer_verdict(stage, rating),
-                Control::RemoteKey { key } => {
+                Control::Key { phase, usage } => {
                     if let Some(tx) = &shared.remote_keys {
-                        if remote_gate.allow(Instant::now()) {
-                            input_forward.forward(tx, RemoteInput::Key(key));
+                        if let Some(key) = input_gate.key(phase, usage, Instant::now()) {
+                            input_forward.forward(tx, RemoteInput::Key { phase, key });
+                        } else if input_gate.refused.is_power_of_two() {
+                            tracing::warn!(
+                                "viewer {name}: key event refused (unknown key, too many held or too fast; {} so far)",
+                                input_gate.refused
+                            );
+                        }
+                    }
+                }
+                Control::Scroll { dx, dy } => {
+                    if let Some(tx) = &shared.remote_keys {
+                        if input_gate.scroll(Instant::now()) {
+                            let (dx, dy) = (clamp_scroll(dx), clamp_scroll(dy));
+                            if dx != 0 || dy != 0 {
+                                input_forward.forward(tx, RemoteInput::Scroll { dx, dy });
+                            }
                         }
                     }
                 }
                 Control::Pointer {
                     phase,
+                    button,
                     x,
                     y,
                     pressure,
                 } => {
                     if let Some(tx) = &shared.remote_keys {
                         if pointer_gate.allow(phase, Instant::now()) {
+                            input_gate.button(phase, button);
                             input_forward.forward(
                                 tx,
                                 RemoteInput::Pointer {
                                     phase,
+                                    button,
                                     x,
                                     y,
                                     pressure,
@@ -505,6 +525,22 @@ async fn handle_viewer(incoming: quinn::Incoming, shared: Arc<SessionShared>) ->
     .await;
     writer.abort();
     nack_reader.abort();
+    // A viewer that vanished with a key or button down must not leave it down on the
+    // presenter. Not `try_send` alone: a full channel gets the release as soon as it has room.
+    if let Some(tx) = &shared.remote_keys {
+        if input_gate.anything_held() || input_forward.release_pending() {
+            tracing::info!(
+                "viewer {name} left with input still held ({} keys): releasing it",
+                input_gate.held_keys()
+            );
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let _ =
+                    tokio::time::timeout(Duration::from_secs(5), tx.send(RemoteInput::ReleaseAll))
+                        .await;
+            });
+        }
+    }
 
     shared.current.send_if_modified(|cur| {
         if cur
@@ -958,24 +994,30 @@ impl PointerGate {
 /// button cannot stay stuck once the input path catches up.
 #[derive(Default)]
 struct InputForward {
-    held_up: Option<RemoteInput>,
+    /// A release did not fit. Whatever it was (a button, a key), it is delivered later as a
+    /// release of everything this viewer holds: one flag cannot forget a key, and the viewer
+    /// presses again if it still means it.
+    release_pending: bool,
     dropped: u64,
 }
 
 impl InputForward {
+    fn release_pending(&self) -> bool {
+        self.release_pending
+    }
+
     fn retry(&mut self, tx: &mpsc::Sender<RemoteInput>) {
-        if let Some(up) = self.held_up.take() {
-            self.offer(tx, up);
+        if self.release_pending {
+            self.release_pending = false;
+            self.offer(tx, RemoteInput::ReleaseAll);
         }
     }
 
     fn forward(&mut self, tx: &mpsc::Sender<RemoteInput>, input: RemoteInput) {
         self.retry(tx);
-        if self.held_up.is_some() {
-            // Still no room: a newer release replaces the held one, the rest is dropped.
-            if is_release(&input) {
-                self.held_up = Some(input);
-            } else {
+        if self.release_pending {
+            // Still no room: the release is already queued, the rest is dropped.
+            if !is_release(&input) {
                 self.note_drop();
             }
             return;
@@ -987,7 +1029,7 @@ impl InputForward {
         match tx.try_send(input) {
             Ok(()) => {}
             Err(mpsc::error::TrySendError::Full(input)) if is_release(&input) => {
-                self.held_up = Some(input);
+                self.release_pending = true;
             }
             Err(_) => self.note_drop(),
         }
@@ -1010,7 +1052,10 @@ fn is_release(input: &RemoteInput) -> bool {
         RemoteInput::Pointer {
             phase: PointerPhase::Up,
             ..
-        }
+        } | RemoteInput::Key {
+            phase: KeyPhase::Up,
+            ..
+        } | RemoteInput::ReleaseAll
     )
 }
 
@@ -1021,6 +1066,7 @@ mod input_forward_tests {
     fn ptr(phase: PointerPhase, x: u16) -> RemoteInput {
         RemoteInput::Pointer {
             phase,
+            button: mirrorwire_proto::input::PointerButton::Left,
             x,
             y: 0,
             pressure: None,
@@ -1039,10 +1085,40 @@ mod input_forward_tests {
         f.forward(&tx, ptr(PointerPhase::Up, 5));
         assert_eq!(f.dropped, 2);
         assert_eq!(rx.try_recv().ok(), Some(ptr(PointerPhase::Down, 1)));
-        // The input path caught up: the next control message delivers the newest release.
+        // The input path caught up: the next control message delivers the release, as a
+        // release of everything (it could have been a key's).
         f.retry(&tx);
-        assert_eq!(rx.try_recv().ok(), Some(ptr(PointerPhase::Up, 5)));
-        assert!(f.held_up.is_none());
+        assert_eq!(rx.try_recv().ok(), Some(RemoteInput::ReleaseAll));
+        assert!(!f.release_pending);
+    }
+
+    #[test]
+    fn a_dropped_key_release_is_not_forgotten() {
+        let key = mirrorwire_proto::input::HidKey::new(0xE0).unwrap();
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut f = InputForward::default();
+        f.forward(&tx, ptr(PointerPhase::Move, 1));
+        f.forward(
+            &tx,
+            RemoteInput::Key {
+                phase: KeyPhase::Down,
+                key,
+            },
+        );
+        f.forward(
+            &tx,
+            RemoteInput::Key {
+                phase: KeyPhase::Up,
+                key,
+            },
+        );
+        assert!(
+            f.release_pending(),
+            "the Ctrl release did not fit and waits"
+        );
+        assert!(rx.try_recv().is_ok());
+        f.retry(&tx);
+        assert_eq!(rx.try_recv().ok(), Some(RemoteInput::ReleaseAll));
     }
 
     #[test]
@@ -1051,7 +1127,7 @@ mod input_forward_tests {
         drop(rx);
         let mut f = InputForward::default();
         f.forward(&tx, ptr(PointerPhase::Up, 1));
-        assert!(f.held_up.is_none());
+        assert!(!f.release_pending);
         assert_eq!(f.dropped, 1);
     }
 }
