@@ -29,6 +29,11 @@ impl HidKey {
     pub const LEFT_ARROW: HidKey = HidKey(0x50);
     pub const SPACE: HidKey = HidKey(0x2C);
     pub const ESCAPE: HidKey = HidKey(0x29);
+    pub const ENTER: HidKey = HidKey(0x28);
+    pub const BACKSPACE: HidKey = HidKey(0x2A);
+    pub const TAB: HidKey = HidKey(0x2B);
+    pub const DOWN_ARROW: HidKey = HidKey(0x51);
+    pub const UP_ARROW: HidKey = HidKey(0x52);
     pub const LEFT_CTRL: HidKey = HidKey(0xE0);
     pub const LEFT_SHIFT: HidKey = HidKey(0xE1);
     pub const LEFT_ALT: HidKey = HidKey(0xE2);
@@ -289,6 +294,11 @@ mod tests {
             HidKey::LEFT_ARROW,
             HidKey::SPACE,
             HidKey::ESCAPE,
+            HidKey::ENTER,
+            HidKey::BACKSPACE,
+            HidKey::TAB,
+            HidKey::DOWN_ARROW,
+            HidKey::UP_ARROW,
             HidKey::LEFT_SHIFT,
             HidKey::LEFT_ALT,
             HidKey::LEFT_GUI,

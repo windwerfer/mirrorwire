@@ -167,6 +167,9 @@ pub enum Control {
 
 /// Input a viewer may inject on the presenter, after parsing and rate limiting (the presenter
 /// side's channel item).
+// `Text` is inline (260 bytes) so the enum stays `Copy` and a message needs no allocation; the
+// channels that carry it are bounded (64 items).
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteInput {
     /// A physical key (protocol 15); the usage is already validated.
