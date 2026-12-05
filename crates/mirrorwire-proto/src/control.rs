@@ -115,6 +115,16 @@ pub enum Control {
         dx: i16,
         dy: i16,
     },
+    /// Viewer -> presenter: typed characters (protocol 16), for text that has no physical key
+    /// (the Android soft keyboard, an IME's composition result, a dead-key result). `text` is
+    /// at most [`crate::input::MAX_TEXT_CHARS`] characters and [`crate::input::MAX_TEXT_BYTES`]
+    /// bytes of valid UTF-8 without control characters except `\n` and `\t`
+    /// ([`crate::input::TypedText::new`]); the presenter drops a message that is not, and
+    /// rate limits the rest. Editing keys (Backspace, Enter, arrows) are [`Control::Key`],
+    /// not text. Nothing is held, so nothing is released on disconnect.
+    Text {
+        text: String,
+    },
     /// Viewer -> presenter: pen or finger as an absolute pointer (protocol 10). `x`/`y` are
     /// the position inside the *picture* (not the window), 0 = left/top, 65535 = right/bottom.
     /// Sent on the reliable control stream so down/up are never lost or reordered; the viewer
@@ -166,6 +176,8 @@ pub enum RemoteInput {
     },
     /// Scroll units, already clamped (protocol 15).
     Scroll { dx: i16, dy: i16 },
+    /// Typed characters (protocol 16), already validated and bounded.
+    Text(crate::input::TypedText),
     Pointer {
         phase: PointerPhase,
         button: PointerButton,
@@ -881,6 +893,34 @@ mod tests {
             r#"{"type":"key","usage":4}"#,
         ] {
             assert!(Control::decode_body(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn text_wire() {
+        let msg = Control::Text {
+            text: "Grüße 😀".into(),
+        };
+        let wire = msg.encode();
+        assert_eq!(
+            std::str::from_utf8(&wire[4..]).unwrap(),
+            r#"{"type":"text","text":"Grüße 😀"}"#
+        );
+        assert_eq!(Control::decode_body(&wire[4..]).unwrap(), msg);
+        // Escaped input decodes; a missing or mistyped field and invalid UTF-8 are errors.
+        assert_eq!(
+            Control::decode_body(br#"{"type":"text","text":"\u00e4\n"}"#).unwrap(),
+            Control::Text {
+                text: "ä\n".into()
+            }
+        );
+        for bad in [
+            &br#"{"type":"text"}"#[..],
+            br#"{"type":"text","text":5}"#,
+            br#"{"type":"text","text":null}"#,
+            b"{\"type\":\"text\",\"text\":\"\xff\xfe\"}",
+        ] {
+            assert!(Control::decode_body(bad).is_err(), "{bad:?}");
         }
     }
 

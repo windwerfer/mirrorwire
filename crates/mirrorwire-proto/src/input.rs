@@ -1,4 +1,4 @@
-//! Remote input types of protocol 15: which key, which button, how far a scroll went.
+//! Remote input types of protocols 15 and 16: which key, which button, how far a scroll went.
 //!
 //! **Keys are physical.** A key is named by its USB HID usage ID on the Keyboard/Keypad page
 //! (0x07, "HID Usage Tables"), the number that names the key's *position* on a keyboard
@@ -173,6 +173,103 @@ impl NotchAccumulator {
     }
 }
 
+/// Most characters (Unicode scalar values) one `text` message carries. A viewer cuts longer
+/// input into several messages ([`chunk_text`]); the presenter refuses a longer one whole.
+pub const MAX_TEXT_CHARS: usize = 64;
+/// Most UTF-8 bytes of one `text` message (64 characters of four bytes each).
+pub const MAX_TEXT_BYTES: usize = 256;
+
+/// May this character be typed on the presenter? Every Unicode scalar value (so no lone
+/// surrogates, which Rust's `char` cannot hold anyway) except: control characters other than
+/// `\n` and `\t` (C0, DEL, C1: no escape sequences, no NUL, no `\r`), the noncharacters
+/// (U+FDD0..=U+FDEF and U+xFFFE/U+xFFFF), the byte-order mark U+FEFF and the Private Use
+/// Areas (a presenter cannot know what they mean). Format characters such as the zero-width
+/// joiner stay: emoji sequences need them.
+pub fn text_char_ok(c: char) -> bool {
+    let u = u32::from(c);
+    match c {
+        '\n' | '\t' => true,
+        _ if c.is_control() => false,
+        _ if (0xFDD0..=0xFDEF).contains(&u) || (u & 0xFFFE) == 0xFFFE => false,
+        '\u{FEFF}' => false,
+        _ => !(matches!(u, 0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD)),
+    }
+}
+
+/// Typed text that passed the presenter's checks (see [`TypedText::new`]). Fixed-size and
+/// `Copy` (at most [`MAX_TEXT_BYTES`] bytes inline, the unused tail is zero), so it travels in
+/// the same bounded channel as a key event without an allocation per message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TypedText {
+    buf: [u8; MAX_TEXT_BYTES],
+    len: u16,
+}
+
+impl TypedText {
+    /// `Some` when `text` is not empty, has at most [`MAX_TEXT_CHARS`] characters and
+    /// [`MAX_TEXT_BYTES`] bytes and every character passes [`text_char_ok`]. One bad
+    /// character refuses the whole message: a viewer that sends one is not following the
+    /// protocol, and half a message could be worse than none.
+    pub fn new(text: &str) -> Option<Self> {
+        let ok = !text.is_empty()
+            && text.len() <= MAX_TEXT_BYTES
+            && text.chars().count() <= MAX_TEXT_CHARS
+            && text.chars().all(text_char_ok);
+        if !ok {
+            return None;
+        }
+        let mut buf = [0u8; MAX_TEXT_BYTES];
+        buf.get_mut(..text.len())?.copy_from_slice(text.as_bytes());
+        Some(Self {
+            buf,
+            len: u16::try_from(text.len()).ok()?,
+        })
+    }
+
+    pub fn as_str(&self) -> &str {
+        // Always valid (copied from a `&str`); the fallback is unreachable.
+        self.buf
+            .get(..usize::from(self.len))
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .unwrap_or("")
+    }
+
+    pub fn chars(&self) -> usize {
+        self.as_str().chars().count()
+    }
+}
+
+/// Viewer side: drop the characters the presenter would refuse (`\r\n` becomes `\n`, a lone
+/// `\r` too) and cut the rest into messages of at most [`MAX_TEXT_CHARS`] characters, never in
+/// the middle of a character. Empty input gives no messages.
+pub fn chunk_text(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut n = 0;
+    let mut chars = text.chars().peekable();
+    while let Some(mut c) = chars.next() {
+        if c == '\r' {
+            if chars.peek() == Some(&'\n') {
+                continue;
+            }
+            c = '\n';
+        }
+        if !text_char_ok(c) {
+            continue;
+        }
+        if n == MAX_TEXT_CHARS {
+            out.push(std::mem::take(&mut cur));
+            n = 0;
+        }
+        cur.push(c);
+        n += 1;
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +338,58 @@ mod tests {
         assert_eq!(n.push(-100), -1, "-130: one notch up");
         assert_eq!(n.push(i16::MAX), 10, "clamped to ten notches");
         assert_eq!(n.push(i16::MIN), -10);
+    }
+
+    #[test]
+    fn text_accepts_umlauts_emoji_newline_tab_and_refuses_the_rest() {
+        for ok in [
+            "hello",
+            "äöüß €",
+            "😀",
+            "👨\u{200D}👩\u{200D}👧",
+            "a\nb\tc",
+            "e\u{301}",
+        ] {
+            assert_eq!(TypedText::new(ok).unwrap().as_str(), ok, "{ok:?}");
+        }
+        for bad in [
+            "",
+            "a\0b",
+            "\x1b[2J",
+            "a\rb",
+            "\x7f",
+            "\u{85}",
+            "\u{9f}",
+            "\u{FFFE}",
+            "\u{FDD0}",
+            "\u{1FFFF}",
+            "\u{FEFF}",
+            "\u{E000}",
+            "\u{F0000}",
+        ] {
+            assert!(TypedText::new(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn text_is_bounded_in_chars_and_bytes() {
+        assert!(TypedText::new(&"a".repeat(MAX_TEXT_CHARS)).is_some());
+        assert!(TypedText::new(&"a".repeat(MAX_TEXT_CHARS + 1)).is_none());
+        // 64 four-byte characters = 256 bytes: exactly at both limits.
+        assert!(TypedText::new(&"😀".repeat(MAX_TEXT_CHARS)).is_some());
+        assert!(TypedText::new(&"😀".repeat(MAX_TEXT_CHARS + 1)).is_none());
+        assert_eq!(MAX_TEXT_CHARS * 4, MAX_TEXT_BYTES);
+    }
+
+    #[test]
+    fn chunking_cuts_on_characters_and_normalises_line_ends() {
+        assert!(chunk_text("").is_empty());
+        assert!(chunk_text("\0\x1b").is_empty());
+        assert_eq!(chunk_text("a\r\nb\rc\0d"), ["a\nb\ncd"]);
+        let long = "😀".repeat(MAX_TEXT_CHARS * 2 + 5);
+        let parts = chunk_text(&long);
+        assert_eq!(parts.len(), 3);
+        assert!(parts.iter().all(|p| TypedText::new(p).is_some()));
+        assert_eq!(parts.concat(), long);
     }
 }
