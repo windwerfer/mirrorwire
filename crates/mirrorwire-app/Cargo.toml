@@ -37,7 +37,7 @@ clap = { version = "4", features = ["derive"] }
 mirrorwire-proto = { path = "../mirrorwire-proto" }
 mirrorwire-media = { path = "../mirrorwire-media", default-features = false }
 mirrorwire-net = { path = "../mirrorwire-net" }
-eframe = { version = "0.37", optional = true, default-features = false, features = ["glow", "wgpu", "default_fonts", "wayland", "x11", "clipboard"] }
+eframe = { version = "0.38", optional = true, default-features = false, features = ["glow", "wgpu", "default_fonts", "wayland", "x11", "clipboard"] }
 dirs = "7"
 
 # Linux only (NetworkManager Wi-Fi Direct): this workspace's spike crates, no new third-party
