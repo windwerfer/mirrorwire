@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Changed (BREAKING: protocol 15 -> 16)
+- **Protocol 16: presenter, desktop viewer and Android APK must be updated together** (a peer with
+  another version is rejected with an "update both devices" message; no compatibility, D6). New
+  `text` message for characters that have no physical key (the Android soft keyboard): at most 64
+  characters, no control characters except newline and tab, 20 messages and 256 characters per
+  second. Backspace, Enter, Tab, Esc and the arrows stay `key` messages. Decision D30, wire design
+  in `docs/agents/protocol.md` 2b.
+- **Android viewer, while Pen is on:** two-finger drag scrolls, a long press is a right click,
+  tap and drag are the left button, a key row (Esc, Tab, sticky Ctrl/Alt/Shift, arrows, Enter,
+  Backspace) and the soft keyboard (menu: "Key row and keyboard"). Not run on a phone yet. The
+  stylus keeps the immediate pointer. F-Droid reproducibility must be rechecked at the next
+  release (the APK code changed).
+- **Linux presenter** types `text` through the portal's `NotifyKeyboardKeysym`, the **Windows
+  presenter** through `SendInput` with `KEYEVENTF_UNICODE` (no new `unsafe`); the macOS presenter
+  ignores it for now. Neither is verified on hardware.
+
 ### Changed (BREAKING: protocol 14 -> 15)
 - **Protocol 15: presenter, desktop viewer and Android APK must be updated together** (a peer with
   another version is rejected with an "update both devices" message; no compatibility, D6). New

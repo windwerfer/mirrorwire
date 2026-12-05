@@ -214,6 +214,13 @@ the four slide keys from their HID usage and ignores and logs the rest until its
 Windows (W3) maps everything: `key_map.rs` HID usage -> scan code, `input_map.rs` held keys and
 buttons, wheel notches; one `SendInput` site.
 
+**Typed text, protocol 16 (D30).** `Control::Text` passes `InputGate::text` (validation through
+`proto::input::TypedText`, 20 messages and 256 characters/s) and becomes `RemoteInput::Text` (inline,
+still `Copy`). Linux: `media/src/keysym.rs` (pure) + `calls.rs` `NotifyKeyboardKeysym`; Windows:
+`input_map::text_events` + `InputEvent::Unit` through the same `SendInput` site; macOS ignores it.
+Android viewer: `gesture.rs` and `softkeys.rs` (pure, host-tested) decide, `remote_ui.rs` (egui,
+Android only) reads events, draws the key row and sends.
+
 **Windows presenter: monitor or window (W4).** What is shared is a `target::SavedTarget`
 (monitor GDI name, or window class + title; saved as `capture_target` in `settings.json`,
 opaque to `mirrorwire-app` and `-net`). `target::resolve` finds it again among the current

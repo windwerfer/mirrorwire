@@ -31,7 +31,7 @@ followed by a JSON body (`serde`, `tag = "type"`, `snake_case`). Bodies over
 
 | `type` | Direction | Fields |
 |---|---|---|
-| `hello` | viewer → presenter | `protocol` (u32, must equal `PROTOCOL_VERSION`, currently **15**; read first, §4), `name`, `pairing_code` (string or null), `display` (`{width, height, scale_milli}`: the viewer's screen in physical pixels and its scale factor ×1000, protocol 8; the presenter keeps it only if both sides are 1..=16384 and the scale is 0.25–8, and Extend mode sizes its virtual monitor from it) |
+| `hello` | viewer → presenter | `protocol` (u32, must equal `PROTOCOL_VERSION`, currently **16**; read first, §4), `name`, `pairing_code` (string or null), `display` (`{width, height, scale_milli}`: the viewer's screen in physical pixels and its scale factor ×1000, protocol 8; the presenter keeps it only if both sides are 1..=16384 and the scale is 0.25–8, and Extend mode sizes its virtual monitor from it) |
 | `rejected` | presenter → viewer | `reason` (shown to the user) |
 | `stream_info` | presenter → viewer | `width`, `height`, `fps`, `codec`, `encoder`, `bitrate_kbps`, `intra_refresh`, `cursor` (`separate` = §3a, `embedded` = in the video, `hidden`), `fec` (the presenter's FEC setting `off`/`auto`/`20%`, for display). Sent after `hello`, and **again** whenever it changes |
 | `request_keyframe` | viewer → presenter | `reason`. The presenter forces at most one keyframe per 2 × RTT (250 ms–1 s) per viewer and ignores requests in between. The viewer asks at once, then backs off 250 ms, 500 ms, 1 s, 1 s … until a keyframe arrives (`KeyframeBackoff`), so a lost keyframe is still replaced without a request storm; frames that arrive while it waits are still counted in `link_report`. The encoder drops a request that arrives when the previous frame sent was already an IDR (`Controls::take_keyframe_request`: no forced IDR directly after an IDR) |
@@ -39,6 +39,7 @@ followed by a JSON body (`serde`, `tag = "type"`, `snake_case`). Bodies over
 | `bottleneck` | viewer → presenter | `stage` (`none`/`network`/`viewer`/`driver`), `rating` (`good`/`ok`/`weak`): the viewer's coarse bottleneck verdict (architecture.md, Bottleneck line), sent when it changes (protocol 7). The presenter window shows it as `viewer sees: …` after the bitrate line; it never feeds rate control |
 | `key` | viewer → presenter | `phase` (`down`/`up`), `usage` (u8): one physical key went down or up (protocol 15; it replaces the closed four-key `remote_key` of protocols 9 to 14). `usage` is the key's USB HID usage on the Keyboard/Keypad page (§2a); modifiers are keys. One `down` per press (no auto-repeat: the presenter's desktop repeats a held key), `up` on release. The presenter accepts only the §2a set, at most 60 presses/s and 16 keys held, never refuses an `up`, and releases whatever the viewer still holds when it disconnects. Unaccepted usages are dropped, counted and logged; no reply |
 | `scroll` | viewer → presenter | `dx`, `dy` (i16, both required; protocol 15): scroll units, 120 = one wheel notch, **positive = down / right** (content moves up / left; the portal's and the web's sign). Applied at the presenter's pointer. Each axis is clamped to ±1200 (ten notches) per message, an all-zero scroll is dropped, 60 messages/s. See §2a for how each presenter turns units into scrolling |
+| `text` | viewer → presenter | `text` (string, required; protocol 16): typed characters for input that has no physical key (the Android soft keyboard, an IME's result): at most 64 characters and 256 bytes of valid UTF-8, no control characters except `\n` and `\t`, no noncharacters, BOM or private-use code points (`mirrorwire_proto::input::TypedText`). A message that breaks a rule is dropped whole and counted; at most 20 messages and 256 characters per second. Nothing is held, so nothing is released on disconnect. See §2b |
 | `pointer` | viewer → presenter | `phase` (`down`/`move`/`up`), `button` (`left`/`right`/`middle`, required, protocol 15: the button a `down`/`up` presses; `move` carries `left` and the presenter ignores it there), `x`, `y` (u16, 0..65535 inside the picture, 0 = left/top), `pressure` (u16 0..65535 from the viewer's pen/touch sensor, or `null` when the device reports none, e.g. a mouse; required, protocol 11): pen/finger as an absolute pointer (protocol 10). `down` presses and `up` releases `button`, `move` only moves (a drag follows the buttons that are held): the viewers also send it while the pen hovers with the tip up (pressure `0`, no button), so the presenter's cursor follows a pen in proximity; there is no separate hover-exit message, the cursor stays where the pen left. Reliable control stream; the viewer coalesces moves to ~60/s, the presenter allows 120 moves/s and 40 downs/s (ups always) and maps the position onto the captured monitor through the RemoteDesktop portal (which ignores `pressure`; the portal has no pen device), or, when the presenter's opt-in "Enable pen pressure" is on (Linux, D26), onto a virtual uinput pen with `ABS_PRESSURE` (`null` = full pressure). Out-of-range or unknown values and a missing `pressure` fail to parse and are dropped; no reply |
 | `pen_mode` | viewer → presenter | `on` (bool, required; protocol 12): the viewer's Pen button changed (also its "Wacom pen" mode). On `true` a presenter whose capture runs without input reopens it as one RemoteDesktop session with keyboard + pointer, so the desktop's permission dialog appears now, not at presenter start; strokes are dropped until that session is in place. The viewer sends it again to every new session whose Pen is still on (after a reconnect; `mirrorwire_net::choices::ChoiceSync`, shared by both viewers, also re-sends `video_paused` and `min_bitrate`; a new presenter session starts at video on, automatic bitrate, pen off, so only differences are sent), so the new presenter asks its desktop for pointer permission again at once. A `pointer` from a viewer that never sent `pen_mode` still counts as `true` (safety net). `false` changes nothing on the presenter (the permission stays for the run). Rate limited to 10/s with its own budget; no reply |
 | `video_paused` | viewer → presenter | `paused` (bool, required; protocol 12): the viewer shows no video ("Wacom pen" or "PowerPoint remote only" mode). While `true` the presenter skips encoding and sending (as with no viewer); `false` resumes with a keyframe (keyframe gate). A state, not an event: only changes count, no rate limit. Every new connection starts with `false`; the viewer sends its state again after connecting. No reply |
@@ -79,10 +80,9 @@ need to know the presenter's OS); a separate `modifiers` bitmask (can disagree w
 events and cannot express "Shift held while the pointer clicks"); a text message for typed
 characters (see below, a later bump if needed).
 
-**Not carried:** typed text. An IME, a dead key or a soft keyboard that produces characters
-without physical keys (Android's keyboard) cannot be expressed; only the physical keys that
-make them can. A `text` message is the planned answer for the Android soft keyboard (P15b); it
-would be protocol 16. The desktop viewer does not forward keys the compositor grabs (Super,
+**Not carried by `key`:** typed text. An IME, a dead key or a soft keyboard that produces
+characters without physical keys (Android's keyboard) cannot be expressed as keys; that is what
+`text` (§2b, protocol 16) is for. The desktop viewer does not forward keys the compositor grabs (Super,
 Alt+Tab, the media keys, Ctrl+Alt+Del); keypad keys other than `+` arrive as the main block's
 digits (egui folds them).
 
@@ -104,6 +104,43 @@ layer sends `RemoteInput::ReleaseAll` to the injector, which releases exactly wh
 (not a key the user holds on the real keyboard), also before a session is reopened or closed.
 A release that does not fit the injector's bounded channel is kept and delivered later as a
 release of everything. The desktop viewer releases its keys on focus loss and when Pen goes off.
+
+## 2b. Typed text (protocol 16, decisions.md D30)
+
+`text {text}` carries characters that came from somewhere other than a physical key: the Android
+soft keyboard, an IME's committed result, a dead-key result. Owner decision 2026-12-05: the soft
+keyboard is supported, and keyboard forwarding stays tied to Pen (no separate toggle).
+
+**Why a text message and not key events.** A soft keyboard produces `ä`, `😀` or a swiped word
+without any key position; there is no HID usage to send and the viewer cannot know the presenter's
+layout. **What goes as what:** characters are `text`; Backspace, Enter, Tab, Esc, Delete and the
+arrows are `key` messages (HID usages, as in 15), because on the presenter they must act as keys
+(delete, submit, move, shortcuts). Ctrl or Alt armed in the Android key row turns the next typed
+letter or digit into a `key` combination (Ctrl+C) instead of text, since text cannot carry a
+shortcut. A viewer with a real keyboard (desktop) keeps sending `key` and never needs `text`.
+
+**Bounds (rule 1.9).** `TypedText::new` accepts 1 to 64 characters (Unicode scalar values) and at
+most 256 bytes; it refuses control characters other than `\n` and `\t` (C0, DEL, C1: no escape
+sequences, no NUL, no `\r`), noncharacters (U+FDD0..U+FDEF, U+xFFFE/xFFFF), U+FEFF and the
+private-use planes. Invalid UTF-8 never gets this far (it fails JSON parsing). One bad character
+refuses the whole message. `InputGate::text` allows 20 messages/s and 256 characters/s per viewer;
+refusals are counted and logged (power-of-two throttled warning), a refused message is not an
+error that closes the session. The viewer cuts longer input with `chunk_text` (which also drops
+what would be refused and turns `\r\n`/`\r` into `\n`). The control reader forwards with
+`try_send` only, so a stuck input path drops text and never stalls video.
+
+**Presenters.** *Linux:* the RemoteDesktop portal has no text call; per its specification the
+only text-like input is `NotifyKeyboardKeysym`. Each character is pressed and released as the
+X11 keysym of the X protocol's encoding (Latin-1 as itself, others `0x01000000 + code point`,
+`\n` Return, `\t` Tab); `media/src/keysym.rs`. **Unverified on hardware:** whether KWin or GNOME
+type a character the user's layout has no key for, and which applications accept it. *Windows:*
+`SendInput` with `KEYEVENTF_UNICODE` (`wVk` 0, `wScan` one UTF-16 code unit, down then up; a
+surrogate pair is two units, high first); `\n` and `\t` are the Enter and Tab keys instead
+(`input_map::text_events`). Applications that read virtual keys instead of `WM_CHAR` may ignore
+it; unverified on hardware. *macOS:* ignored and logged once until its input milestone.
+Security: unchanged trust model: the viewer is paired, and every presenter still needs its own
+input permission (portal dialog, Accessibility); `text` adds no capability beyond the keyboard
+that `key` already grants, only a different encoding.
 
 ## 3. Video datagrams
 

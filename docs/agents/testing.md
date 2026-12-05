@@ -715,6 +715,21 @@ screen**, not logs. So:
   and PipeWire: on a box without PipeWire dev libs they are type-checked and `remote.rs` tested in
   a scratch crate with `ashpd` only (a symlinked copy of `remote.rs` + `remote/`); real hardware
   steps are in HANDOFF.
+- **Typed text and Android remote mode, protocol 16 (P15 part B):** `mirrorwire-proto`
+  (`input.rs`: accepted and refused characters, both bounds exactly, chunking on character
+  boundaries and line ends; `control.rs`: `text` wire pin and malformed bodies),
+  `mirrorwire-net` (`input_gate.rs`: validation plus message and character budgets, bad messages
+  do not spend the budget; a real-QUIC test where an escape sequence and an over-long message
+  never reach the injector, and nothing is released on leaving; both fail when control
+  characters are allowed, checked), `mirrorwire-media` (`keysym.rs`, run with
+  `--no-default-features --features filmcraft`), `mirrorwire-windows` (`input_map::text_events`:
+  UTF-16 units, surrogate pair order, Enter/Tab as keys, 256-event bound),
+  `mirrorwire-android` (host tests of `gesture.rs`: tap, drag, long press, two-finger scroll,
+  a scroll never clicks, third finger, bounded table; `softkeys.rs`: text merging and order,
+  one-shot modifiers, Ctrl+letter shortcut, Shift). `remote_ui.rs`, the egui side, compiles under
+  NDK clippy only: gesture feel, key row layout, whether the soft keyboard opens and what a
+  NativeActivity delivers for umlauts and emoji are **phone steps** (HANDOFF). The Linux portal call
+  was type-checked in a scratch crate (no PipeWire dev libs here).
 - **Windows presenter window capture (W4):** `mirrorwire-windows` tests (`window.rs`,
   `target.rs`, `plan.rs`, `input_map.rs`) cover which windows are listed (invisible, cloaked, tool,
   owned, own-process, untitled and tiny ones are not; minimised ones are, with their tiny
