@@ -12,7 +12,8 @@ use crate::input_map::{
 };
 use crate::monitor::{MonitorId, MonitorInfo};
 use crate::sys;
-use mirrorwire_proto::control::{RemoteInput, RemoteKey};
+use mirrorwire_proto::control::{PointerPhase, RemoteInput};
+use mirrorwire_proto::input::{KeyPhase, PointerButton};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -49,6 +50,8 @@ struct Injector {
     /// The monitor message is showing (it must not clear the blocked hint's line).
     gone_shown: bool,
     blocked_shown: bool,
+    /// Kinds of protocol 15 input already reported as ignored.
+    unmapped_logged: Vec<&'static str>,
 }
 
 impl Injector {
@@ -62,6 +65,7 @@ impl Injector {
             listed: None,
             gone_shown: false,
             blocked_shown: false,
+            unmapped_logged: Vec::new(),
         }
     }
 
@@ -70,7 +74,27 @@ impl Injector {
             // Switching the pen off while a stroke is down must not leave the button pressed.
             RemoteInput::PenMode(false) => self.release_button(),
             RemoteInput::PenMode(true) => {}
-            RemoteInput::Key(key) => self.tap(key),
+            // A viewer that left with the button down.
+            RemoteInput::ReleaseAll => self.release_button(),
+            // Press taps the key (the slide remote's four keys); the release has nothing
+            // left to do. Every other key waits for plan W3.
+            RemoteInput::Key {
+                phase: KeyPhase::Up,
+                ..
+            } => {}
+            RemoteInput::Key {
+                phase: KeyPhase::Down,
+                key,
+            } => match key_tap(key) {
+                Some(events) => self.send(&events),
+                None => self.unmapped("a key other than Right, Left, Space or Escape"),
+            },
+            RemoteInput::Scroll { .. } => self.unmapped("scrolling"),
+            RemoteInput::Pointer { button, phase, .. }
+                if button != PointerButton::Left && phase != PointerPhase::Move =>
+            {
+                self.unmapped("the right and middle button")
+            }
             RemoteInput::Pointer { phase, x, y, .. } => {
                 self.refresh_monitors();
                 let target = pointer_target(&self.monitors, &self.monitor, x, y);
@@ -86,8 +110,13 @@ impl Injector {
         }
     }
 
-    fn tap(&mut self, key: RemoteKey) {
-        self.send(&key_tap(key));
+    /// Protocol 15 input the Windows presenter does not map yet (plan W3): ignored, logged
+    /// once per kind so the log shows why a viewer's scroll or key does nothing.
+    fn unmapped(&mut self, what: &'static str) {
+        if !self.unmapped_logged.contains(&what) {
+            self.unmapped_logged.push(what);
+            tracing::info!("input: ignoring {what} from the viewer (not mapped on Windows yet)");
+        }
     }
 
     fn release_button(&mut self) {

@@ -5,7 +5,8 @@
 
 use crate::coords::{normalise_virtual, virtual_desktop, wire_to_virtual_desktop};
 use crate::monitor::{MonitorId, MonitorInfo};
-use mirrorwire_proto::control::{PointerPhase, RemoteKey};
+use mirrorwire_proto::control::PointerPhase;
+use mirrorwire_proto::input::HidKey;
 
 /// The left button change that rides on a pointer event (`LEFTDOWN` / `LEFTUP` flag).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,18 +90,22 @@ const VK_ESCAPE: u16 = 0x1B;
 /// The arrows carry `KEYEVENTF_EXTENDEDKEY`: Microsoft lists the arrow keys "in the clusters to
 /// the left of the numeric keypad" among the extended keys (Keyboard Input Overview,
 /// "Extended-Key Flag"); Space and Escape are not extended.
-pub fn key_tap(key: RemoteKey) -> [InputEvent; 2] {
+///
+/// Protocol 15 names any physical key; until the full mapping (plan W3) only the four keys of
+/// the slide remote are mapped, any other key is `None`.
+pub fn key_tap(key: HidKey) -> Option<[InputEvent; 2]> {
     let (vk, extended) = match key {
-        RemoteKey::Next => (VK_RIGHT, true),
-        RemoteKey::Previous => (VK_LEFT, true),
-        RemoteKey::Space => (VK_SPACE, false),
-        RemoteKey::Escape => (VK_ESCAPE, false),
+        HidKey::RIGHT_ARROW => (VK_RIGHT, true),
+        HidKey::LEFT_ARROW => (VK_LEFT, true),
+        HidKey::SPACE => (VK_SPACE, false),
+        HidKey::ESCAPE => (VK_ESCAPE, false),
+        _ => return None,
     };
-    [false, true].map(|release| InputEvent::Key {
+    Some([false, true].map(|release| InputEvent::Key {
         vk,
         extended,
         release,
-    })
+    }))
 }
 
 /// Where a wire point lands: the captured monitor looked up by id in a fresh monitor list, then
@@ -221,21 +226,27 @@ mod tests {
             release,
         };
         assert_eq!(
-            key_tap(RemoteKey::Next),
+            key_tap(HidKey::RIGHT_ARROW).unwrap(),
             [key(0x27, true, false), key(0x27, true, true)]
         );
         assert_eq!(
-            key_tap(RemoteKey::Previous),
+            key_tap(HidKey::LEFT_ARROW).unwrap(),
             [key(0x25, true, false), key(0x25, true, true)]
         );
         assert_eq!(
-            key_tap(RemoteKey::Space),
+            key_tap(HidKey::SPACE).unwrap(),
             [key(0x20, false, false), key(0x20, false, true)]
         );
         assert_eq!(
-            key_tap(RemoteKey::Escape),
+            key_tap(HidKey::ESCAPE).unwrap(),
             [key(0x1B, false, false), key(0x1B, false, true)]
         );
+    }
+
+    #[test]
+    fn other_keys_are_not_mapped_before_w3() {
+        assert_eq!(key_tap(HidKey::new(0x04).unwrap()), None);
+        assert_eq!(key_tap(HidKey::LEFT_CTRL), None);
     }
 
     #[test]

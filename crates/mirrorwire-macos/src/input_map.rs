@@ -3,7 +3,8 @@
 //! a pointer `Down` presses the left button, `Move` moves (dragging while pressed), `Up`
 //! releases; a key is a tap (press and release).
 
-use mirrorwire_proto::control::{PointerPhase, RemoteKey};
+use mirrorwire_proto::control::PointerPhase;
+use mirrorwire_proto::input::HidKey;
 
 /// The pointer event to post.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,13 +55,17 @@ impl PointerState {
 
 /// The macOS virtual keycode (`kVK_*` in Apple's `Events.h`, ANSI-independent codes for these
 /// four non-character keys) of a remote key. Not verified on hardware yet (HANDOFF).
-pub fn keycode(key: RemoteKey) -> u16 {
-    match key {
-        RemoteKey::Next => 0x7C,     // kVK_RightArrow
-        RemoteKey::Previous => 0x7B, // kVK_LeftArrow
-        RemoteKey::Space => 0x31,    // kVK_Space
-        RemoteKey::Escape => 0x35,   // kVK_Escape
-    }
+///
+/// Protocol 15 names any physical key; the macOS mapping of the rest is its own later
+/// milestone (D28), so every key but the slide remote's four is `None` here.
+pub fn keycode(key: HidKey) -> Option<u16> {
+    Some(match key {
+        HidKey::RIGHT_ARROW => 0x7C, // kVK_RightArrow
+        HidKey::LEFT_ARROW => 0x7B,  // kVK_LeftArrow
+        HidKey::SPACE => 0x31,       // kVK_Space
+        HidKey::ESCAPE => 0x35,      // kVK_Escape
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -96,12 +101,20 @@ mod tests {
 
     #[test]
     fn the_four_keys_have_distinct_apple_keycodes() {
+        let four = [
+            HidKey::RIGHT_ARROW,
+            HidKey::LEFT_ARROW,
+            HidKey::SPACE,
+            HidKey::ESCAPE,
+        ];
         let codes: std::collections::HashSet<u16> =
-            RemoteKey::ALL.iter().map(|k| keycode(*k)).collect();
+            four.iter().map(|k| keycode(*k).unwrap()).collect();
         assert_eq!(codes.len(), 4);
-        assert_eq!(keycode(RemoteKey::Next), 124);
-        assert_eq!(keycode(RemoteKey::Previous), 123);
-        assert_eq!(keycode(RemoteKey::Space), 49);
-        assert_eq!(keycode(RemoteKey::Escape), 53);
+        assert_eq!(keycode(HidKey::RIGHT_ARROW), Some(124));
+        assert_eq!(keycode(HidKey::LEFT_ARROW), Some(123));
+        assert_eq!(keycode(HidKey::SPACE), Some(49));
+        assert_eq!(keycode(HidKey::ESCAPE), Some(53));
+        // Everything else waits for the macOS protocol 15 milestone.
+        assert_eq!(keycode(HidKey::new(0x04).unwrap()), None);
     }
 }

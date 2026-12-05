@@ -503,6 +503,7 @@ impl ViewerApp {
                 if self.sampler.cancel() {
                     let _ = tx.send(mirrorwire_proto::control::Control::Pointer {
                         phase: mirrorwire_proto::control::PointerPhase::Up,
+                        button: mirrorwire_proto::input::PointerButton::Left,
                         x: 0,
                         y: 0,
                         pressure: None,
@@ -577,21 +578,19 @@ impl ViewerApp {
                 .galley(warning_pos, warn, egui::Color32::from_rgb(255, 90, 90));
         }
         if self.view_mode != ViewMode::Remote && self.overlay.powerpoint_visible() {
-            // Presenter remote: one tap = one key on the presenter (protocol 9).
-            let keys = mirrorwire_proto::control::RemoteKey::ALL;
+            // Presenter remote: one tap = one key on the presenter (protocol 15 key messages).
+            let keys = SLIDE_KEYS;
             let (bw, bh, gap) = (150.0, 64.0, 8.0);
             let row_w = bw * keys.len() as f32 + gap * (keys.len() as f32 - 1.0);
             let row_x = (rect.center().x - row_w / 2.0).max(rect.left() + 4.0);
-            for (i, key) in keys.into_iter().enumerate() {
+            for (i, (label, key)) in keys.into_iter().enumerate() {
                 let r = egui::Rect::from_min_size(
                     egui::pos2(row_x + i as f32 * (bw + gap), rect.bottom() - bh - 24.0),
                     egui::vec2(bw, bh),
                 );
-                let label = egui::RichText::new(key.label()).size(22.0);
+                let label = egui::RichText::new(label).size(22.0);
                 if ui.put(r, egui::Button::new(label)).clicked() {
-                    if let Some(tx) = &status.control {
-                        let _ = tx.send(mirrorwire_proto::control::Control::RemoteKey { key });
-                    }
+                    tap_key(status, key);
                 }
             }
         }
@@ -848,6 +847,7 @@ impl ViewerApp {
                 // Leaving pen mode mid-press: release so the presenter button is not stuck.
                 let _ = tx.send(Control::Pointer {
                     phase: PointerPhase::Up,
+                    button: mirrorwire_proto::input::PointerButton::Left,
                     x: 0,
                     y: 0,
                     pressure: None,
@@ -901,6 +901,7 @@ impl ViewerApp {
         }
         let _ = tx.send(Control::Pointer {
             phase,
+            button: mirrorwire_proto::input::PointerButton::Left,
             x,
             y,
             // Tip up (hover): no contact, so pressure 0, not the last stroke's reading.
@@ -1158,52 +1159,66 @@ fn pen_surface(ui: &egui::Ui, area: egui::Rect, status: &session::Status) -> Opt
     Some(surface)
 }
 
+/// The presenter-remote buttons: label and the physical key each taps (protocol 15).
+const SLIDE_KEYS: [(&str, mirrorwire_proto::input::HidKey); 4] = [
+    ("Previous", mirrorwire_proto::input::HidKey::LEFT_ARROW),
+    ("Next", mirrorwire_proto::input::HidKey::RIGHT_ARROW),
+    ("Click", mirrorwire_proto::input::HidKey::SPACE),
+    ("Escape", mirrorwire_proto::input::HidKey::ESCAPE),
+];
+
+/// One tap of a key on the presenter: press and release.
+fn tap_key(status: &session::Status, key: mirrorwire_proto::input::HidKey) {
+    use mirrorwire_proto::control::Control;
+    use mirrorwire_proto::input::KeyPhase;
+    if let Some(tx) = &status.control {
+        for phase in [KeyPhase::Down, KeyPhase::Up] {
+            let _ = tx.send(Control::Key {
+                phase,
+                usage: key.usage(),
+            });
+        }
+    }
+}
+
 /// "PowerPoint remote only (no video)": the four remote keys as large buttons.
 fn remote_only_buttons(ui: &mut egui::Ui, area: egui::Rect, status: &session::Status) {
-    use mirrorwire_proto::control::{Control, RemoteKey};
-    let send = |key: RemoteKey| {
-        if let Some(tx) = &status.control {
-            let _ = tx.send(Control::RemoteKey { key });
-        }
-    };
+    let [(l0, previous), (l1, next), (l2, click), (l3, escape)] = SLIDE_KEYS;
     let c = area.center();
     let (big, small, gap) = (egui::vec2(280.0, 200.0), egui::vec2(280.0, 80.0), 16.0);
     let rows = [
         (
-            RemoteKey::Previous,
+            (l0, previous),
             egui::pos2(c.x - big.x - gap / 2.0, c.y - big.y),
             big,
             36.0,
         ),
         (
-            RemoteKey::Next,
+            (l1, next),
             egui::pos2(c.x + gap / 2.0, c.y - big.y),
             big,
             36.0,
         ),
         (
-            RemoteKey::Space,
+            (l2, click),
             egui::pos2(c.x - small.x - gap / 2.0, c.y + gap),
             small,
             24.0,
         ),
         (
-            RemoteKey::Escape,
+            (l3, escape),
             egui::pos2(c.x + gap / 2.0, c.y + gap),
             small,
             24.0,
         ),
     ];
-    for (key, min, size, text) in rows {
+    for ((label, key), min, size, text) in rows {
         let r = egui::Rect::from_min_size(min, size);
         if ui
-            .put(
-                r,
-                egui::Button::new(egui::RichText::new(key.label()).size(text)),
-            )
+            .put(r, egui::Button::new(egui::RichText::new(label).size(text)))
             .clicked()
         {
-            send(key);
+            tap_key(status, key);
         }
     }
 }

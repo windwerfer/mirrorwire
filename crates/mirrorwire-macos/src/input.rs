@@ -11,7 +11,8 @@ use crate::coords::{map_to_display, DisplayBounds};
 use crate::input_map::{keycode, PointerEvent, PointerState};
 use crate::sys;
 use crate::trust::{InputGate, ProblemSink, DISPLAY_GONE_MESSAGE, NOT_TRUSTED_MESSAGE};
-use mirrorwire_proto::control::{RemoteInput, RemoteKey};
+use mirrorwire_proto::control::{PointerPhase, RemoteInput};
+use mirrorwire_proto::input::{HidKey, KeyPhase, PointerButton};
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{
     CGDisplayBounds, CGEvent, CGEventField, CGEventSource, CGEventSourceStateID,
@@ -51,6 +52,8 @@ struct Injector {
     shown: Option<&'static str>,
     /// Permission state last reported (the display message must not hide the permission one).
     trusted: bool,
+    /// Kinds of protocol 15 input already reported as ignored.
+    unmapped_logged: Vec<&'static str>,
 }
 
 impl Injector {
@@ -63,6 +66,7 @@ impl Injector {
             source: CGEventSource::new(CGEventSourceStateID::HIDSystemState),
             shown: None,
             trusted: true,
+            unmapped_logged: Vec::new(),
         }
     }
 
@@ -74,7 +78,7 @@ impl Injector {
     }
 
     fn handle(&mut self, input: RemoteInput) {
-        let release = matches!(input, RemoteInput::PenMode(false));
+        let release = matches!(input, RemoteInput::PenMode(false) | RemoteInput::ReleaseAll);
         if release {
             return; // nothing to ask or to post
         }
@@ -96,8 +100,27 @@ impl Injector {
             return;
         }
         match input {
-            RemoteInput::PenMode(_) => {}
-            RemoteInput::Key(key) => self.tap(key),
+            RemoteInput::PenMode(_) | RemoteInput::ReleaseAll => {}
+            // Press taps the key (the slide remote's four keys); every other key, scroll and
+            // the right and middle button wait for the macOS protocol 15 milestone (D28).
+            RemoteInput::Key {
+                phase: KeyPhase::Up,
+                ..
+            } => {}
+            RemoteInput::Key {
+                phase: KeyPhase::Down,
+                key,
+            } => {
+                if !self.tap(key) {
+                    self.unmapped("a key other than Right, Left, Space or Escape");
+                }
+            }
+            RemoteInput::Scroll { .. } => self.unmapped("scrolling"),
+            RemoteInput::Pointer { button, phase, .. }
+                if button != PointerButton::Left && phase != PointerPhase::Move =>
+            {
+                self.unmapped("the right and middle button")
+            }
             RemoteInput::Pointer { phase, x, y, .. } => {
                 let Some(event) = self.pointer.event_for(phase) else {
                     return;
@@ -142,17 +165,29 @@ impl Injector {
         true
     }
 
-    /// A key tap: press, then release.
-    fn tap(&self, key: RemoteKey) {
+    /// Protocol 15 input this presenter does not map yet: ignored, logged once per kind.
+    fn unmapped(&mut self, what: &'static str) {
+        if !self.unmapped_logged.contains(&what) {
+            self.unmapped_logged.push(what);
+            tracing::info!("input: ignoring {what} from the viewer (not mapped on macOS yet)");
+        }
+    }
+
+    /// A key tap: press, then release. `false` when the key has no mapping here.
+    fn tap(&self, key: HidKey) -> bool {
+        let Some(code) = keycode(key) else {
+            return false;
+        };
         for down in [true, false] {
-            match CGEvent::new_keyboard_event(self.source.as_deref(), keycode(key), down) {
+            match CGEvent::new_keyboard_event(self.source.as_deref(), code, down) {
                 Some(ev) => CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&ev)),
                 None => {
                     tracing::warn!("input: the system refused to create a key event");
-                    return;
+                    return true;
                 }
             }
         }
+        true
     }
 }
 
