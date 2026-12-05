@@ -1,12 +1,23 @@
 # Keep GitHub Actions SHA pins and Cargo.lock current. Weekly is enough:
 # cargo audit already runs on every push and on a Monday cron.
+# Minor and patch updates arrive as one PR per ecosystem; majors stay separate PRs.
+# No gradle ecosystem: the Android packaging uses packaging/android/build-apk.sh.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Vendored path dependency (vendor/winit/MIRRORWIRE.md); Dependabot cannot update it.
+      - dependency-name: winit
