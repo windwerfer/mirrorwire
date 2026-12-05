@@ -31,16 +31,16 @@ ABI="${ANDROID_ABI:-arm64-v8a}"
 BT="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
 ANDROID_JAR="$ANDROID_HOME/platforms/$PLATFORM/android.jar"
 for f in "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$ANDROID_JAR"; do
-  [ -e "$f" ] || { echo "missing $f" >&2; exit 1; }
+  [[ -e "$f" ]] || { echo "missing $f" >&2; exit 1; }
 done
 
 # Reproducible build (packaging/fdroid/README.md): same inputs give the same unsigned APK bytes.
 NDK_REV="27.2.12479018"
-if [ "$(sed -n 's/^Pkg.Revision *= *//p' "$ANDROID_NDK_HOME/source.properties" 2>/dev/null)" != "$NDK_REV" ] \
-  && [ "${MIRRORWIRE_PROFILE:-release}" = release ]; then
+if [[ "$(sed -n 's/^Pkg.Revision *= *//p' "$ANDROID_NDK_HOME/source.properties" 2>/dev/null)" != "$NDK_REV" ]] \
+  && [[ "${MIRRORWIRE_PROFILE:-release}" = release ]]; then
   echo "release builds need NDK $NDK_REV (ANDROID_NDK_HOME=$ANDROID_NDK_HOME)" >&2; exit 1
 fi
-if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
   SOURCE_DATE_EPOCH="$(git -C "$ROOT" log -1 --format=%ct 2>/dev/null)" \
     || { echo "set SOURCE_DATE_EPOCH (no git history to take the commit time from)" >&2; exit 1; }
 fi
@@ -48,18 +48,18 @@ export SOURCE_DATE_EPOCH
 
 VERSION_NAME="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n1)"
 # versionCode = major*1_000_000 + minor*1_000 + patch (0.2.2 -> 2002); minor and patch < 1000.
-if [ -z "${VERSION_CODE:-}" ]; then
+if [[ -z "${VERSION_CODE:-}" ]]; then
   IFS=. read -r V_MAJOR V_MINOR V_PATCH <<<"${VERSION_NAME%%[-+]*}"
   if [[ ! "$V_MAJOR.$V_MINOR.$V_PATCH" =~ ^[0-9]+\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
     echo "cannot derive a versionCode from version \"$VERSION_NAME\"" >&2; exit 1
   fi
   VERSION_CODE=$((10#$V_MAJOR * 1000000 + 10#$V_MINOR * 1000 + 10#$V_PATCH))
   LISTED_CODE="$(sed -n 's/^version_code *= *\([0-9]*\).*/\1/p' "$ROOT/Cargo.toml" | head -n1)"
-  [ "$LISTED_CODE" = "$VERSION_CODE" ] \
+  [[ "$LISTED_CODE" = "$VERSION_CODE" ]] \
     || { echo "Cargo.toml [workspace.metadata.android] version_code is '$LISTED_CODE', the version gives $VERSION_CODE" >&2; exit 1; }
   # The dev app is its own package, so it cannot downgrade the release app; the offset keeps it
   # above the old timestamp-style dev codes (about 1.79e9) so updating over those still works.
-  [ "${MIRRORWIRE_PROFILE:-release}" = dev ] && VERSION_CODE=$((VERSION_CODE + 2000000000))
+  [[ "${MIRRORWIRE_PROFILE:-release}" = dev ]] && VERSION_CODE=$((VERSION_CODE + 2000000000))
 fi
 # The Java class stays io.github.windwerfer.mirrorwire.MainActivity in both; only the dev app
 # id is renamed (aapt2 --rename-manifest-package keeps component names pointing at it).
@@ -87,7 +87,7 @@ unset RUSTFLAGS
 export CARGO_INCREMENTAL=0
 (cd "$ROOT" && cargo ndk -t "$ABI" --platform 26 -o "$WORK/apk/lib" build "${PROFILE_ARGS[@]}" --locked -p mirrorwire-android)
 SO="$WORK/apk/lib/$ABI/libmirrorwire_android.so"
-[ -f "$SO" ] || { echo "cargo-ndk did not produce $SO" >&2; exit 1; }
+[[ -f "$SO" ]] || { echo "cargo-ndk did not produce $SO" >&2; exit 1; }
 "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-debug "$SO"
 ls -la "$WORK/apk/lib/$ABI"
 
@@ -138,7 +138,7 @@ with zipfile.ZipFile(apk, "a") as z:
 PY
 "$BT/zipalign" -P 16 -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 
-if [ "${MIRRORWIRE_UNSIGNED:-0}" = 1 ]; then
+if [[ "${MIRRORWIRE_UNSIGNED:-0}" = 1 ]]; then
   APK="$OUT/${APK_NAME%.apk}-unsigned.apk"
   cp "$WORK/aligned.apk" "$APK"
   echo "unsigned, aligned APK (SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH, versionCode $VERSION_CODE):"
@@ -148,7 +148,7 @@ fi
 
 KEYSTORE="${MIRRORWIRE_KEYSTORE:-$HOME/.android/mirrorwire-debug.keystore}"
 mkdir -p "$(dirname "$KEYSTORE")"
-if [ ! -f "$KEYSTORE" ]; then
+if [[ ! -f "$KEYSTORE" ]]; then
   echo "== Generating debug key $KEYSTORE"
   keytool -genkeypair -v -keystore "$KEYSTORE" -storepass android -keypass android \
     -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
