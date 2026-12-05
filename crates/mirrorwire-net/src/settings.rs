@@ -62,6 +62,11 @@ pub struct Settings {
     /// when missing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pen_only: Option<String>,
+    /// Windows presenter: the monitor or window being shared (W4), as written by the Windows
+    /// crate (`monitor:<name>` or `window:<class><TAB><title>`). Opaque here; missing or
+    /// unreadable means the main monitor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_target: Option<String>,
 }
 
 /// A viewer ☰ menu choice kept for the next start ([`viewer_choice_saved`]). Pen and the
@@ -141,6 +146,22 @@ pub fn save_capture(
     settings.fps = Some(fps.to_owned());
     settings.fec = Some(fec.to_owned());
     settings.adaptive_bitrate = Some(adaptive.to_owned());
+    settings.save(config_dir)
+}
+
+/// The saved Windows presenter target (monitor or window), `None` when nothing is saved.
+pub fn capture_target_saved(config_dir: &Path) -> Option<String> {
+    Settings::load(config_dir).capture_target
+}
+
+/// Persist the Windows presenter target (`None` forgets it), keeping every other setting.
+pub fn save_capture_target(config_dir: &Path, target: Option<&str>) -> Result<()> {
+    let mut settings = Settings::load(config_dir);
+    let value = target.map(str::to_owned);
+    if settings.capture_target == value {
+        return Ok(());
+    }
+    settings.capture_target = value;
     settings.save(config_dir)
 }
 
@@ -344,6 +365,7 @@ mod tests {
             pixel_exact: Some("off".into()),
             fullscreen: Some("on".into()),
             pen_only: Some("on".into()),
+            capture_target: Some("window:Notepad\tUntitled - Notepad".into()),
         };
         settings.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), settings);
@@ -537,6 +559,22 @@ mod tests {
         with_env(None, || {
             assert_eq!(resolve_port(None, &dir), DEFAULT_PORT);
         });
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_capture_target_is_saved_alone_and_forgotten_with_none() {
+        let dir = temp_dir();
+        save_capture_target(&dir, Some("monitor:\\\\.\\DISPLAY2")).unwrap();
+        save_min_bitrate(&dir, 5000).unwrap();
+        assert_eq!(
+            capture_target_saved(&dir).as_deref(),
+            Some("monitor:\\\\.\\DISPLAY2")
+        );
+        assert_eq!(min_bitrate_saved(&dir), 5000);
+        save_capture_target(&dir, None).unwrap();
+        assert_eq!(capture_target_saved(&dir), None);
+        assert_eq!(min_bitrate_saved(&dir), 5000);
         std::fs::remove_dir_all(&dir).ok();
     }
 }
