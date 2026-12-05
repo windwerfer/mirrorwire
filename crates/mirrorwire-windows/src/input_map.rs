@@ -1,111 +1,235 @@
 //! Which Windows input a remote input becomes (W2, plan section 5). Pure and tested on every
 //! platform; `input.rs` (the thread) and `sys/input.rs` (the one `SendInput` call) execute the
-//! result. The semantics mirror the Linux and macOS presenters: a pointer `Down` presses the
-//! left button, `Move` moves (dragging while pressed), `Up` releases; a key is a tap.
+//! result. The semantics mirror the Linux presenter: a pointer `Down` presses the event's
+//! button (left, right, middle), `Move` moves (dragging while pressed), `Up` releases; keys go
+//! down and up as the viewer sends them; scroll becomes whole wheel notches.
 
 use crate::coords::{normalise_virtual, virtual_desktop, wire_to_virtual_desktop};
+use crate::key_map::{win_key, WinKey};
 use crate::monitor::{MonitorId, MonitorInfo};
 use mirrorwire_proto::control::PointerPhase;
-use mirrorwire_proto::input::HidKey;
+use mirrorwire_proto::input::{clamp_scroll, HidKey, KeyPhase, PointerButton, SCROLL_NOTCH};
 
-/// The left button change that rides on a pointer event (`LEFTDOWN` / `LEFTUP` flag).
+/// A mouse button `SendInput` can press: `LEFTDOWN/UP`, `RIGHTDOWN/UP`, `MIDDLEDOWN/UP`
+/// (Microsoft Learn, MOUSEINPUT). X buttons are not on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Button {
-    Down,
-    Up,
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
+impl MouseButton {
+    const ALL: [MouseButton; 3] = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
+}
+
+impl From<PointerButton> for MouseButton {
+    fn from(button: PointerButton) -> Self {
+        match button {
+            PointerButton::Left => MouseButton::Left,
+            PointerButton::Right => MouseButton::Right,
+            PointerButton::Middle => MouseButton::Middle,
+        }
+    }
+}
+
+/// One button changing state (a flag is a *change*, not a held state, per MOUSEINPUT).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ButtonChange {
+    pub button: MouseButton,
+    pub down: bool,
 }
 
 /// One input event for `SendInput`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputEvent {
     /// `MOUSEEVENTF_MOVE | ABSOLUTE | VIRTUALDESK` at the normalised point, optionally with a
-    /// left button change in the same event (the flags are bits, so the button happens at the
-    /// new position, which is what a drag needs).
+    /// button change in the same event (the flags are bits, so the button happens at the new
+    /// position, which is what a drag needs).
     Pointer {
         x: i32,
         y: i32,
-        button: Option<Button>,
+        change: Option<ButtonChange>,
     },
-    /// `KEYBDINPUT` by virtual-key code.
-    Key {
-        vk: u16,
-        /// `KEYEVENTF_EXTENDEDKEY`.
-        extended: bool,
-        /// `KEYEVENTF_KEYUP`.
-        release: bool,
-    },
+    /// `MOUSEEVENTF_WHEEL` (or `HWHEEL`) with `mouseData` = `delta`, a multiple of
+    /// `WHEEL_DELTA` (120). Windows' sign: positive = forward (away from the user, up) and to
+    /// the right.
+    Wheel { horizontal: bool, delta: i32 },
+    /// `KEYBDINPUT` for a physical key (`key_map`).
+    Key { key: WinKey, release: bool },
 }
 
-/// Tracks whether the left button is held, so a stray release (its press was dropped) sends
-/// nothing and `PenMode(false)` or a closing source can release a button that is still down.
+/// Tracks which buttons are held, so a stray release (its press was dropped) sends nothing and
+/// `PenMode(false)`, a viewer that left or a closing source can release what is still down.
 #[derive(Debug, Default)]
 pub struct PointerState {
-    held: bool,
+    left: bool,
+    right: bool,
+    middle: bool,
     /// Last normalised position sent, where a forced release happens.
     last: (i32, i32),
 }
 
 impl PointerState {
+    fn slot(&mut self, button: MouseButton) -> &mut bool {
+        match button {
+            MouseButton::Left => &mut self.left,
+            MouseButton::Right => &mut self.right,
+            MouseButton::Middle => &mut self.middle,
+        }
+    }
+
     /// The event for a pointer phase at the already-normalised point; `None` for a release
-    /// that has no press.
-    pub fn event_for(&mut self, phase: PointerPhase, x: i32, y: i32) -> Option<InputEvent> {
-        let button = match phase {
+    /// that has no press. `button` matters for `Down` and `Up`; a `Move` drags with whatever is
+    /// held (the wire carries `left` there and it is ignored).
+    pub fn event_for(
+        &mut self,
+        phase: PointerPhase,
+        button: PointerButton,
+        x: i32,
+        y: i32,
+    ) -> Option<InputEvent> {
+        let button = MouseButton::from(button);
+        let change = match phase {
             PointerPhase::Down => {
-                self.held = true;
-                Some(Button::Down)
+                *self.slot(button) = true;
+                Some(ButtonChange { button, down: true })
             }
             PointerPhase::Move => None,
-            PointerPhase::Up if self.held => {
-                self.held = false;
-                Some(Button::Up)
+            PointerPhase::Up if *self.slot(button) => {
+                *self.slot(button) = false;
+                Some(ButtonChange {
+                    button,
+                    down: false,
+                })
             }
             PointerPhase::Up => return None,
         };
         self.last = (x, y);
-        Some(InputEvent::Pointer { x, y, button })
+        Some(InputEvent::Pointer { x, y, change })
     }
 
-    /// The release to send when input ends while the button is down.
-    pub fn force_release(&mut self) -> Option<InputEvent> {
-        std::mem::take(&mut self.held).then_some(InputEvent::Pointer {
-            x: self.last.0,
-            y: self.last.1,
-            button: Some(Button::Up),
-        })
+    /// The releases to send when input ends while buttons are down (one event per button, at
+    /// the last position).
+    pub fn force_release(&mut self) -> Vec<InputEvent> {
+        let (x, y) = self.last;
+        MouseButton::ALL
+            .into_iter()
+            .filter(|b| std::mem::take(self.slot(*b)))
+            .map(|button| InputEvent::Pointer {
+                x,
+                y,
+                change: Some(ButtonChange {
+                    button,
+                    down: false,
+                }),
+            })
+            .collect()
     }
 
-    pub fn is_held(&self) -> bool {
-        self.held
+    pub fn is_held(&self, button: MouseButton) -> bool {
+        match button {
+            MouseButton::Left => self.left,
+            MouseButton::Right => self.right,
+            MouseButton::Middle => self.middle,
+        }
     }
 }
 
-/// Virtual-key codes (winuser.h `VK_RIGHT` 0x27, `VK_LEFT` 0x25, `VK_SPACE` 0x20, `VK_ESCAPE`
-/// 0x1B; values as in the `windows` crate's bindings of that header).
-const VK_LEFT: u16 = 0x25;
-const VK_RIGHT: u16 = 0x27;
-const VK_SPACE: u16 = 0x20;
-const VK_ESCAPE: u16 = 0x1B;
+/// Turns scroll units (120 = one notch, positive = down / right) into wheel events of whole
+/// notches. `mouseData` is "one wheel click is defined as WHEEL_DELTA, which is 120"
+/// (MOUSEINPUT), so the sub-notch remainder is kept per axis for the next message: a slow
+/// touchpad still adds up to a notch.
+#[derive(Debug, Default)]
+pub struct WheelState {
+    x: i32,
+    y: i32,
+}
 
-/// A key tap: press then release, sent in one `SendInput` call so nothing intermingles.
-/// The arrows carry `KEYEVENTF_EXTENDEDKEY`: Microsoft lists the arrow keys "in the clusters to
-/// the left of the numeric keypad" among the extended keys (Keyboard Input Overview,
-/// "Extended-Key Flag"); Space and Escape are not extended.
-///
-/// Protocol 15 names any physical key; until the full mapping (plan W3) only the four keys of
-/// the slide remote are mapped, any other key is `None`.
-pub fn key_tap(key: HidKey) -> Option<[InputEvent; 2]> {
-    let (vk, extended) = match key {
-        HidKey::RIGHT_ARROW => (VK_RIGHT, true),
-        HidKey::LEFT_ARROW => (VK_LEFT, true),
-        HidKey::SPACE => (VK_SPACE, false),
-        HidKey::ESCAPE => (VK_ESCAPE, false),
-        _ => return None,
-    };
-    Some([false, true].map(|release| InputEvent::Key {
-        vk,
-        extended,
-        release,
-    }))
+impl WheelState {
+    /// Add one scroll message; the wheel events for the whole notches now complete (vertical
+    /// first). The wire's down is Windows' backward (negative), right is positive.
+    pub fn push(&mut self, dx: i16, dy: i16) -> Vec<InputEvent> {
+        let (dx, dy) = (clamp_scroll(dx), clamp_scroll(dy));
+        self.x += i32::from(dx);
+        self.y += i32::from(dy);
+        let mut events = Vec::new();
+        let notch_units = |acc: &mut i32| {
+            let whole = *acc / SCROLL_NOTCH;
+            *acc -= whole * SCROLL_NOTCH;
+            whole * SCROLL_NOTCH
+        };
+        let down = notch_units(&mut self.y);
+        if down != 0 {
+            events.push(InputEvent::Wheel {
+                horizontal: false,
+                delta: -down,
+            });
+        }
+        let right = notch_units(&mut self.x);
+        if right != 0 {
+            events.push(InputEvent::Wheel {
+                horizontal: true,
+                delta: right,
+            });
+        }
+        events
+    }
+
+    /// Forget a half-collected notch (pen off, viewer left).
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Tracks the keys that are down, so a release whose press was dropped sends nothing, and a
+/// viewer that left (or Pen off, or a closing source) cannot leave a key or a modifier stuck.
+#[derive(Debug, Default)]
+pub struct KeyState {
+    held: Vec<HidKey>,
+}
+
+impl KeyState {
+    /// The event for a key phase, `None` for a release of a key that is not down. A repeated
+    /// press of a held key is sent again (the desktop repeats it).
+    pub fn event_for(&mut self, phase: KeyPhase, key: HidKey) -> Option<InputEvent> {
+        match phase {
+            KeyPhase::Down => {
+                if !self.held.contains(&key) {
+                    self.held.push(key);
+                }
+                Some(InputEvent::Key {
+                    key: win_key(key),
+                    release: false,
+                })
+            }
+            KeyPhase::Up => {
+                let at = self.held.iter().position(|k| *k == key)?;
+                self.held.remove(at);
+                Some(InputEvent::Key {
+                    key: win_key(key),
+                    release: true,
+                })
+            }
+        }
+    }
+
+    /// Releases of every held key, last pressed first (modifiers go up after the keys they
+    /// modified).
+    pub fn force_release(&mut self) -> Vec<InputEvent> {
+        self.held
+            .drain(..)
+            .rev()
+            .map(|key| InputEvent::Key {
+                key: win_key(key),
+                release: true,
+            })
+            .collect()
+    }
+
+    pub fn is_held(&self, key: HidKey) -> bool {
+        self.held.contains(&key)
+    }
 }
 
 /// Where a wire point lands: the captured monitor looked up by id in a fresh monitor list, then
@@ -181,72 +305,198 @@ mod tests {
         }
     }
 
-    fn ptr(x: i32, y: i32, button: Option<Button>) -> Option<InputEvent> {
-        Some(InputEvent::Pointer { x, y, button })
+    fn ptr(x: i32, y: i32, change: Option<(MouseButton, bool)>) -> Option<InputEvent> {
+        Some(InputEvent::Pointer {
+            x,
+            y,
+            change: change.map(|(button, down)| ButtonChange { button, down }),
+        })
     }
+
+    const LEFT: PointerButton = PointerButton::Left;
+    const RIGHT: PointerButton = PointerButton::Right;
+    const MIDDLE: PointerButton = PointerButton::Middle;
 
     #[test]
     fn a_drag_is_down_then_moves_with_the_button_held_then_up() {
         let mut s = PointerState::default();
-        assert_eq!(s.event_for(PointerPhase::Move, 1, 2), ptr(1, 2, None));
+        assert_eq!(s.event_for(PointerPhase::Move, LEFT, 1, 2), ptr(1, 2, None));
         assert_eq!(
-            s.event_for(PointerPhase::Down, 3, 4),
-            ptr(3, 4, Some(Button::Down))
+            s.event_for(PointerPhase::Down, LEFT, 3, 4),
+            ptr(3, 4, Some((MouseButton::Left, true)))
         );
-        assert!(s.is_held());
-        assert_eq!(s.event_for(PointerPhase::Move, 5, 6), ptr(5, 6, None));
+        assert!(s.is_held(MouseButton::Left));
+        assert_eq!(s.event_for(PointerPhase::Move, LEFT, 5, 6), ptr(5, 6, None));
         assert_eq!(
-            s.event_for(PointerPhase::Up, 7, 8),
-            ptr(7, 8, Some(Button::Up))
+            s.event_for(PointerPhase::Up, LEFT, 7, 8),
+            ptr(7, 8, Some((MouseButton::Left, false)))
         );
-        assert!(!s.is_held());
+        assert!(!s.is_held(MouseButton::Left));
+    }
+
+    #[test]
+    fn right_and_middle_press_and_release_their_own_button() {
+        let mut s = PointerState::default();
+        assert_eq!(
+            s.event_for(PointerPhase::Down, RIGHT, 1, 1),
+            ptr(1, 1, Some((MouseButton::Right, true)))
+        );
+        assert!(s.is_held(MouseButton::Right) && !s.is_held(MouseButton::Left));
+        // A release of another button that is not down sends nothing.
+        assert_eq!(s.event_for(PointerPhase::Up, MIDDLE, 2, 2), None);
+        assert_eq!(
+            s.event_for(PointerPhase::Up, RIGHT, 2, 2),
+            ptr(2, 2, Some((MouseButton::Right, false)))
+        );
+        assert_eq!(
+            s.event_for(PointerPhase::Down, MIDDLE, 3, 3),
+            ptr(3, 3, Some((MouseButton::Middle, true)))
+        );
+        // A move carries `left` on the wire but must not change anything about the middle.
+        assert_eq!(s.event_for(PointerPhase::Move, LEFT, 4, 4), ptr(4, 4, None));
+        assert!(s.is_held(MouseButton::Middle) && !s.is_held(MouseButton::Left));
     }
 
     #[test]
     fn a_release_without_a_press_sends_nothing() {
         let mut s = PointerState::default();
-        assert_eq!(s.event_for(PointerPhase::Up, 0, 0), None);
-        assert_eq!(s.force_release(), None);
+        assert_eq!(s.event_for(PointerPhase::Up, LEFT, 0, 0), None);
+        assert!(s.force_release().is_empty());
     }
 
     #[test]
-    fn a_held_button_is_released_where_it_last_was() {
+    fn every_held_button_is_released_where_it_last_was() {
         let mut s = PointerState::default();
-        s.event_for(PointerPhase::Down, 10, 20);
-        s.event_for(PointerPhase::Move, 30, 40);
-        assert_eq!(s.force_release(), ptr(30, 40, Some(Button::Up)));
-        assert_eq!(s.force_release(), None);
+        s.event_for(PointerPhase::Down, LEFT, 10, 20);
+        s.event_for(PointerPhase::Down, RIGHT, 10, 20);
+        s.event_for(PointerPhase::Move, LEFT, 30, 40);
+        assert_eq!(
+            s.force_release(),
+            vec![
+                ptr(30, 40, Some((MouseButton::Left, false))).unwrap(),
+                ptr(30, 40, Some((MouseButton::Right, false))).unwrap(),
+            ]
+        );
+        assert!(s.force_release().is_empty());
+        assert!(!s.is_held(MouseButton::Left) && !s.is_held(MouseButton::Right));
+    }
+
+    fn wheel(horizontal: bool, delta: i32) -> InputEvent {
+        InputEvent::Wheel { horizontal, delta }
     }
 
     #[test]
-    fn the_four_keys_are_a_press_and_a_release_and_only_arrows_are_extended() {
-        let key = |vk, extended, release| InputEvent::Key {
-            vk,
-            extended,
+    fn scrolling_down_is_a_negative_wheel_and_right_is_positive() {
+        let mut w = WheelState::default();
+        assert_eq!(w.push(0, 120), vec![wheel(false, -120)]);
+        assert_eq!(w.push(0, -240), vec![wheel(false, 240)]);
+        assert_eq!(w.push(120, 0), vec![wheel(true, 120)]);
+        assert_eq!(w.push(-360, 0), vec![wheel(true, -360)]);
+        assert_eq!(w.push(120, 120), vec![wheel(false, -120), wheel(true, 120)]);
+    }
+
+    #[test]
+    fn a_fraction_of_a_notch_waits_per_axis_and_adds_up() {
+        let mut w = WheelState::default();
+        assert!(w.push(0, 40).is_empty());
+        assert!(w.push(50, 40).is_empty());
+        // 40 + 40 + 40 = 120 on y; x has only 50 + 50.
+        assert_eq!(w.push(50, 40), vec![wheel(false, -120)]);
+        assert_eq!(w.push(20, 0), vec![wheel(true, 120)]);
+        // Nothing is left over on either axis.
+        assert!(w.push(0, 0).is_empty());
+    }
+
+    #[test]
+    fn a_remainder_keeps_its_sign_and_does_not_leak_between_directions() {
+        let mut w = WheelState::default();
+        assert_eq!(w.push(0, 150), vec![wheel(false, -120)]); // 30 left
+        assert!(w.push(0, -20).is_empty()); // 10 left
+        assert!(w.push(0, -20).is_empty()); // -10 left
+        assert_eq!(w.push(0, -110), vec![wheel(false, 120)]); // -120 -> one notch up
+        w.push(0, 100);
+        w.clear();
+        assert!(w.push(0, 100).is_empty());
+    }
+
+    #[test]
+    fn a_huge_scroll_is_clamped_to_ten_notches() {
+        let mut w = WheelState::default();
+        assert_eq!(w.push(0, i16::MAX), vec![wheel(false, -1200)]);
+        assert_eq!(w.push(i16::MIN, 0), vec![wheel(true, -1200)]);
+    }
+
+    #[test]
+    fn every_wheel_delta_is_a_multiple_of_wheel_delta() {
+        let mut w = WheelState::default();
+        for (dx, dy) in [(7, 13), (-91, 118), (119, -121), (1200, -1200), (3, 3)] {
+            for e in w.push(dx, dy) {
+                let InputEvent::Wheel { delta, .. } = e else {
+                    panic!("{e:?}")
+                };
+                assert!(delta != 0 && delta % 120 == 0, "{delta}");
+            }
+        }
+    }
+
+    fn a_key(usage: u8) -> HidKey {
+        HidKey::new(usage).unwrap()
+    }
+
+    fn key_ev(usage: u8, release: bool) -> InputEvent {
+        InputEvent::Key {
+            key: win_key(a_key(usage)),
             release,
-        };
-        assert_eq!(
-            key_tap(HidKey::RIGHT_ARROW).unwrap(),
-            [key(0x27, true, false), key(0x27, true, true)]
-        );
-        assert_eq!(
-            key_tap(HidKey::LEFT_ARROW).unwrap(),
-            [key(0x25, true, false), key(0x25, true, true)]
-        );
-        assert_eq!(
-            key_tap(HidKey::SPACE).unwrap(),
-            [key(0x20, false, false), key(0x20, false, true)]
-        );
-        assert_eq!(
-            key_tap(HidKey::ESCAPE).unwrap(),
-            [key(0x1B, false, false), key(0x1B, false, true)]
-        );
+        }
     }
 
     #[test]
-    fn other_keys_are_not_mapped_before_w3() {
-        assert_eq!(key_tap(HidKey::new(0x04).unwrap()), None);
-        assert_eq!(key_tap(HidKey::LEFT_CTRL), None);
+    fn a_chord_is_modifier_down_key_down_key_up_modifier_up() {
+        let mut k = KeyState::default();
+        let (ctrl, c) = (0xE0, 0x06);
+        assert_eq!(
+            k.event_for(KeyPhase::Down, a_key(ctrl)),
+            Some(key_ev(ctrl, false))
+        );
+        assert_eq!(
+            k.event_for(KeyPhase::Down, a_key(c)),
+            Some(key_ev(c, false))
+        );
+        assert!(k.is_held(a_key(ctrl)) && k.is_held(a_key(c)));
+        assert_eq!(k.event_for(KeyPhase::Up, a_key(c)), Some(key_ev(c, true)));
+        assert_eq!(
+            k.event_for(KeyPhase::Up, a_key(ctrl)),
+            Some(key_ev(ctrl, true))
+        );
+        assert!(k.force_release().is_empty());
+    }
+
+    #[test]
+    fn a_key_release_without_a_press_sends_nothing() {
+        let mut k = KeyState::default();
+        assert_eq!(k.event_for(KeyPhase::Up, a_key(0x04)), None);
+    }
+
+    #[test]
+    fn a_repeated_press_is_sent_again_and_released_once() {
+        let mut k = KeyState::default();
+        assert!(k.event_for(KeyPhase::Down, a_key(0x2A)).is_some());
+        assert!(k.event_for(KeyPhase::Down, a_key(0x2A)).is_some());
+        assert_eq!(k.force_release(), vec![key_ev(0x2A, true)]);
+    }
+
+    #[test]
+    fn leaving_with_keys_held_releases_them_all_last_pressed_first() {
+        let mut k = KeyState::default();
+        for usage in [0xE1, 0xE2, 0x4F] {
+            k.event_for(KeyPhase::Down, a_key(usage));
+        }
+        assert_eq!(
+            k.force_release(),
+            vec![key_ev(0x4F, true), key_ev(0xE2, true), key_ev(0xE1, true)]
+        );
+        assert!(!k.is_held(a_key(0xE1)));
+        assert!(k.force_release().is_empty());
     }
 
     #[test]

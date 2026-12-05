@@ -3,8 +3,9 @@
 //! * Platform-neutral, safe, tested on every platform: `gate` (Windows build gate), `mode`
 //!   (Mirror only), `monitor` (monitor model and identity), `coords` (wire to virtual-desktop
 //!   pixels, DPI scale), `handoff` (texture copy arithmetic, size tracking) and `plan` (backend
-//!   choice and start plan), `input_map` (W2: which `SendInput` events a remote input becomes,
-//!   pointer target on the virtual desktop, the blocked-input hint).
+//!   choice and start plan), `input_map` (W2, W3: which `SendInput` events a remote input becomes,
+//!   pointer target on the virtual desktop, held buttons and keys, wheel notches, the
+//!   blocked-input hint) and `key_map` (W3: HID usage -> scan code).
 //! * `sys` (Windows only): the only module tree with `unsafe` (D15). Everything the `windows`
 //!   crate marks `unsafe` is called there, behind a safe API.
 //! * `capture` (Windows only): the backend seam (`capture::Backend`) and its one implementation,
@@ -18,6 +19,7 @@ pub mod coords;
 pub mod gate;
 pub mod handoff;
 pub mod input_map;
+pub mod key_map;
 pub mod mode;
 pub mod monitor;
 pub mod plan;

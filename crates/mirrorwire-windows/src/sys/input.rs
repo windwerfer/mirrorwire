@@ -1,47 +1,76 @@
-//! Site 6 (W2): `SendInput`, the only call that injects input.
+//! Site 6 (W2, widened in W3 without a new `unsafe`): `SendInput`, the only call that injects
+//! input: pointer, buttons, wheel, keys.
 
-use crate::input_map::{Button, InputEvent};
+use crate::input_map::{InputEvent, MouseButton};
+use crate::key_map::KeyCode;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN,
-    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, MOUSE_EVENT_FLAGS,
-    VIRTUAL_KEY,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE,
+    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
+    MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+    MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
 };
 
-/// At most this many events per call (a key tap is 2); more is a bug, not input.
-const MAX_EVENTS: usize = 8;
+/// At most this many events per call: sixteen held keys and three buttons released together
+/// (the presenter's limits) with room to spare; more is a bug, not input.
+const MAX_EVENTS: usize = 32;
+
+fn mouse(dx: i32, dy: i32, mouse_data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                // A DWORD; a negative wheel amount is its two's complement (MOUSEINPUT).
+                mouseData: mouse_data as u32,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
 
 fn to_input(event: InputEvent) -> INPUT {
     match event {
-        InputEvent::Pointer { x, y, button } => {
+        InputEvent::Pointer { x, y, change } => {
             let mut flags: MOUSE_EVENT_FLAGS =
                 MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-            match button {
-                Some(Button::Down) => flags |= MOUSEEVENTF_LEFTDOWN,
-                Some(Button::Up) => flags |= MOUSEEVENTF_LEFTUP,
-                None => {}
+            if let Some(change) = change {
+                flags |= match (change.button, change.down) {
+                    (MouseButton::Left, true) => MOUSEEVENTF_LEFTDOWN,
+                    (MouseButton::Left, false) => MOUSEEVENTF_LEFTUP,
+                    (MouseButton::Right, true) => MOUSEEVENTF_RIGHTDOWN,
+                    (MouseButton::Right, false) => MOUSEEVENTF_RIGHTUP,
+                    (MouseButton::Middle, true) => MOUSEEVENTF_MIDDLEDOWN,
+                    (MouseButton::Middle, false) => MOUSEEVENTF_MIDDLEUP,
+                };
             }
-            INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        dx: x,
-                        dy: y,
-                        mouseData: 0,
-                        dwFlags: flags,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            }
+            mouse(x, y, 0, flags)
         }
-        InputEvent::Key {
-            vk,
-            extended,
-            release,
-        } => {
+        // Without MOVE/ABSOLUTE: the wheel acts at the pointer where it is.
+        InputEvent::Wheel { horizontal, delta } => mouse(
+            0,
+            0,
+            delta,
+            if horizontal {
+                MOUSEEVENTF_HWHEEL
+            } else {
+                MOUSEEVENTF_WHEEL
+            },
+        ),
+        InputEvent::Key { key, release } => {
             let mut flags = KEYBD_EVENT_FLAGS(0);
-            if extended {
+            let (vk, scan) = match key.code {
+                // `KEYEVENTF_SCANCODE`: `wScan` names the physical key, `wVk` is ignored.
+                KeyCode::Scan(scan) => {
+                    flags |= KEYEVENTF_SCANCODE;
+                    (0, u16::from(scan))
+                }
+                KeyCode::Vk(vk) => (vk, 0),
+            };
+            if key.extended {
                 flags |= KEYEVENTF_EXTENDEDKEY;
             }
             if release {
@@ -52,7 +81,7 @@ fn to_input(event: InputEvent) -> INPUT {
                 Anonymous: INPUT_0 {
                     ki: KEYBDINPUT {
                         wVk: VIRTUAL_KEY(vk),
-                        wScan: 0,
+                        wScan: scan,
                         dwFlags: flags,
                         time: 0,
                         dwExtraInfo: 0,

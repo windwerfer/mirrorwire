@@ -7,13 +7,12 @@
 //! (HANDOFF 2025-11-25, owner report t316u).
 
 use crate::input_map::{
-    key_tap, pointer_target, BlockedHint, InputEvent, PointerState, ProblemSink, BLOCKED_MESSAGE,
-    MONITOR_GONE_MESSAGE,
+    pointer_target, BlockedHint, InputEvent, KeyState, PointerState, ProblemSink, WheelState,
+    BLOCKED_MESSAGE, MONITOR_GONE_MESSAGE,
 };
 use crate::monitor::{MonitorId, MonitorInfo};
 use crate::sys;
-use mirrorwire_proto::control::{PointerPhase, RemoteInput};
-use mirrorwire_proto::input::{KeyPhase, PointerButton};
+use mirrorwire_proto::control::RemoteInput;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -35,7 +34,7 @@ pub(crate) fn spawn(
             while let Some(input) = rx.blocking_recv() {
                 injector.handle(input);
             }
-            injector.release_button();
+            injector.release_all();
         })?;
     Ok(tx)
 }
@@ -44,14 +43,14 @@ struct Injector {
     monitor: MonitorId,
     problem: ProblemSink,
     pointer: PointerState,
+    keys: KeyState,
+    wheel: WheelState,
     hint: BlockedHint,
     monitors: Vec<MonitorInfo>,
     listed: Option<Instant>,
     /// The monitor message is showing (it must not clear the blocked hint's line).
     gone_shown: bool,
     blocked_shown: bool,
-    /// Kinds of protocol 15 input already reported as ignored.
-    unmapped_logged: Vec<&'static str>,
 }
 
 impl Injector {
@@ -60,72 +59,68 @@ impl Injector {
             monitor,
             problem,
             pointer: PointerState::default(),
+            keys: KeyState::default(),
+            wheel: WheelState::default(),
             hint: BlockedHint::default(),
             monitors: Vec::new(),
             listed: None,
             gone_shown: false,
             blocked_shown: false,
-            unmapped_logged: Vec::new(),
         }
     }
 
     fn handle(&mut self, input: RemoteInput) {
         match input {
-            // Switching the pen off while a stroke is down must not leave the button pressed.
-            RemoteInput::PenMode(false) => self.release_button(),
+            // Switching the pen off, or a viewer that left, while a button or a key is down
+            // must not leave it pressed (a stuck Shift or Ctrl is worse than an extra event).
+            RemoteInput::PenMode(false) | RemoteInput::ReleaseAll => self.release_all(),
             RemoteInput::PenMode(true) => {}
-            // A viewer that left with the button down.
-            RemoteInput::ReleaseAll => self.release_button(),
-            // Press taps the key (the slide remote's four keys); the release has nothing
-            // left to do. Every other key waits for plan W3.
-            RemoteInput::Key {
-                phase: KeyPhase::Up,
-                ..
-            } => {}
-            RemoteInput::Key {
-                phase: KeyPhase::Down,
-                key,
-            } => match key_tap(key) {
-                Some(events) => self.send(&events),
-                None => self.unmapped("a key other than Right, Left, Space or Escape"),
-            },
-            RemoteInput::Scroll { .. } => self.unmapped("scrolling"),
-            RemoteInput::Pointer { button, phase, .. }
-                if button != PointerButton::Left && phase != PointerPhase::Move =>
-            {
-                self.unmapped("the right and middle button")
+            RemoteInput::Key { phase, key } => {
+                if let Some(event) = self.keys.event_for(phase, key) {
+                    self.send(&[event]);
+                }
             }
-            RemoteInput::Pointer { phase, x, y, .. } => {
+            RemoteInput::Scroll { dx, dy } => {
+                let events = self.wheel.push(dx, dy);
+                if !events.is_empty() {
+                    self.send(&events);
+                }
+            }
+            RemoteInput::Pointer {
+                phase,
+                button,
+                x,
+                y,
+                ..
+            } => {
                 self.refresh_monitors();
                 let target = pointer_target(&self.monitors, &self.monitor, x, y);
                 self.set_gone(target.is_none());
                 let Some((nx, ny)) = target else {
-                    self.pointer = PointerState::default();
+                    // Nowhere to put the pointer: let go of what is held, where it was.
+                    let releases = self.pointer.force_release();
+                    self.send(&releases);
                     return;
                 };
-                if let Some(event) = self.pointer.event_for(phase, nx, ny) {
+                if let Some(event) = self.pointer.event_for(phase, button, nx, ny) {
                     self.send(&[event]);
                 }
             }
         }
     }
 
-    /// Protocol 15 input the Windows presenter does not map yet (plan W3): ignored, logged
-    /// once per kind so the log shows why a viewer's scroll or key does nothing.
-    fn unmapped(&mut self, what: &'static str) {
-        if !self.unmapped_logged.contains(&what) {
-            self.unmapped_logged.push(what);
-            tracing::info!("input: ignoring {what} from the viewer (not mapped on Windows yet)");
-        }
-    }
-
-    fn release_button(&mut self) {
-        if let Some(event) = self.pointer.force_release() {
-            self.send(&[event]);
-        }
+    /// Release every held button and key and forget a half-collected wheel notch.
+    fn release_all(&mut self) {
+        let mut events = self.pointer.force_release();
+        events.extend(self.keys.force_release());
+        self.wheel.clear();
+        self.send(&events);
     }
 
     fn send(&mut self, events: &[InputEvent]) {
+        if events.is_empty() {
+            return;
+        }
         let accepted = sys::input::send(events);
         if let Some(blocked) = self.hint.observe(events.len(), accepted) {
             if blocked {
