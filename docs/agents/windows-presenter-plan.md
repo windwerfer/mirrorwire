@@ -257,6 +257,23 @@ owner, not shipped as both.
    change shows up as a `ContentSize` change; on a change `Recreate` the pool and tell the encoder
    (the reopen path exists for the portal; untested here).
 
+**W4 as built (2026-12-05, not run on Windows hardware).** Decision 1 is implemented:
+`sys/windows.rs` lists the visible top-level windows (`EnumWindows`; not cloaked, not a tool
+window, not owned, not MirrorWire's own, titled, at least 32x32, minimised ones listed but not
+selectable), `sys/item.rs::for_window` is `CreateForWindow`, and the neutral `window.rs`,
+`target.rs` hold the model: the saved target is `monitor:<GDI name>` or `window:<class>TAB<title>`
+(`settings.json` key `capture_target`); a window is found again by class and title, and if the
+title changed and exactly one window of that class is open that one is used (with a note); not
+found or minimised means the main monitor with a note. The list is one flat picker (monitors
+first, then windows, a filter box, Refresh) in the presenter window, applied without a dialog
+(the capture reopens, like the cursor setting). A minimised window shows "restore it" and pen
+input pauses; a closed window ends the capture with a readable message (like a vanished
+monitor). Two windows with the same class and title cannot be told apart in the saved choice
+(the topmost is used). **Unverified on hardware:** whether capture continues by itself after a
+minimised window is restored; what `DWMWA_EXTENDED_FRAME_BOUNDS` versus the picture size is
+(5.3; the log prints both); that Windows lets `CreateForWindow` capture every listed window
+(some protected or system windows may be refused: the error text is shown).
+
 ### 3.4 Backend seam (owner addition, 2026-12-04)
 
 WGC is the only backend implemented in v1. The code is arranged so a second one, **DXGI
@@ -378,8 +395,11 @@ Pure function, tested on Linux (neutral module `coords.rs`), same discipline as
 1. Target rectangle in **physical virtual-desktop pixels**: for a monitor capture the monitor
    rectangle (`GetMonitorInfo`/`EnumDisplayMonitors`, can be negative: monitors left of or above
    the primary); for a window capture the window's current client or frame rectangle
-   (`GetWindowRect`; must match what WGC delivers, **[unverified]** whether the border or shadow
-   is included: hardware test W4).
+   (**as built (W4): `DWMWA_EXTENDED_FRAME_BOUNDS`, the visible frame, with `GetWindowRect` as
+   the fallback**; it must match what WGC delivers, **[unverified]** whether the border or shadow
+   is included: hardware test W4, the log prints the item size and the rectangle). Input
+   is screen-global (`SendInput`), so a window in front of the shared one gets the clicks;
+   the window note says so.
 2. `px = left + round(x * (width - 1) / 65535)`, same for y; clamp inside the rectangle (rule
    1.9, no overflow: `u32`/`i64` math).
 3. Normalise for `MOUSEEVENTF_VIRTUALDESK`: origin and size from `GetSystemMetrics`
@@ -666,6 +686,33 @@ three buttons released at once). Wheel, right/middle and scan-code keys are plai
 `INPUT` struct literals (safe Rust). No new import: `SendInput` is the same `user32` function,
 so `scripts/windows-import-check.py` has nothing new to see. Nothing in proto/net.
 
+### 9.2d W4 as built (2026-12-05): exact unsafe delta (D15 report)
+
+**Before:** 57 unsafe lines in 20 sites, 0 `unsafe impl`. **After: 112 lines in 27 sites, 0
+`unsafe impl` (delta +55 lines, +7 sites)**, against the plan's estimate of 40 to 60
+(`python3 -I scripts/count-unsafe.py`). Nothing in proto/net. Every new site, all calls
+`unsafe fn` in `windows` 0.62.2, all inside `sys/`:
+
+| Site | Call | Why unavoidable | Invariant (the `// SAFETY:` text) |
+|---|---|---|---|
+| `sys/item.rs:30` (1 line) | `IGraphicsCaptureItemInterop::CreateForWindow` | `unsafe fn`, takes a window handle | the handle came from our own `EnumWindows` list; a destroyed window gives an error code, never a dereference |
+| `sys/windows.rs:29` (15) | `unsafe extern "system" fn collect` (the `EnumWindows` callback) | callback with an `LPARAM` that carries `&mut Scan` | `data` is the address of the `Scan` that `enumerate` keeps alive for the whole synchronous call; the body runs inside `catch_unwind(AssertUnwindSafe(..))`, so a panic cannot unwind into Windows (stops the scan instead); at most 512 windows collected |
+| `sys/windows.rs:52` (22) | one block: `IsWindowVisible`, `GetWindowTextW`, `GetClassNameW`, `GetWindowLongW`, `GetWindow(GW_OWNER)`, `GetWindowThreadProcessId`, `DwmGetWindowAttribute(DWMWA_CLOAKED)`, `IsIconic` | each is an `unsafe fn` taking an `HWND` and/or an out-pointer | the handle came from `EnumWindows` a moment ago (a window that died since makes a call fail or return 0); buffers are live 256-unit arrays, `pid`/`cloaked` live locals of the documented size (`DWORD`); text is cut to the returned length |
+| `sys/windows.rs:109` (9) | `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`, fallback `GetWindowRect` | out-pointer to a `RECT` | live local `RECT`, size `size_of::<RECT>()` as documented; an invalid handle returns an error |
+| `sys/windows.rs:133` (1) | `GetCurrentProcessId` | `unsafe fn` (no arguments) | none needed beyond "no pointers"; used to leave our own windows out of the list |
+| `sys/windows.rs:138` (6) | `EnumWindows(Some(collect), LPARAM(&mut scan))` | callback API | `collect` matches `WNDENUMPROC`; the `LPARAM` is the address of `scan`, which outlives the call; an early stop makes `EnumWindows` return an error, ignored on purpose |
+| `sys/windows.rs:152` (1) | `IsWindow`, `IsIconic` on the shared window's handle | `unsafe fn` | both accept any value, including a stale handle, and only answer |
+
+Alternatives rejected: `GraphicsCapturePicker` (no `HWND`, so no input mapping, D28 Q5); a
+safe wrapper crate for window enumeration (none among the permissive crates this repo allows
+without a new dependency, and `EnumWindows` still needs the callback). `unsafe impl Send/Sync`:
+none, the enumeration and the state reads happen on the thread that calls them.
+New imports (`scripts/windows-import-check.py`): `user32` (`EnumWindows`, `GetWindowTextW`,
+`GetClassNameW`, `IsWindowVisible`, `IsIconic`, `IsWindow`, `GetWindowLongW`, `GetWindow`,
+`GetWindowRect`, `GetWindowThreadProcessId`), `dwmapi` (`DwmGetWindowAttribute`), `kernel32`
+(`GetCurrentProcessId`); all of them exist in Windows 10 1507 (and long before), none is on the
+DENY list. The CI import check of the Build run is the proof.
+
 ### 9.3 W1 start-up spike: PE imports (result)
 
 * **What the crate imports.** `windows` 0.62.2 declares every Win32 function with
@@ -760,7 +807,9 @@ target), encoder `Auto` order and the no-encoder message on Windows (like the ma
    right click (context menu), middle click (link in a new tab), typing in Notepad with a German
    layout (z/y, umlauts, AltGr `@` `€`), Enter/Backspace/arrows/Ctrl+C/V, nothing stays pressed
    after the viewer disconnects mid-keypress.
-8. W4: share a window, move/resize/minimise it, close it; input lands in the window.
+8. W4 (built, steps in HANDOFF): pick a monitor (second monitor too) and a window from the
+   list, move, resize, minimise, restore and close the window; the yellow border is on the
+   window; input lands in the window.
 9. W5: Krita with Windows Ink enabled: pressure curve; OneNote; with the setting off, mouse only.
    Cursor as coordinates: shape changes (I-beam, resize).
 10. Other: CPU use of the presenter, mDNS name visible from the viewer, manual IP works.
@@ -784,7 +833,7 @@ the owner says so. Protocol 14 until P15.
 | **W2 (built 2026-12-04, not run on Windows)** (about 1 session, 350 to 500 LOC) | **Input on protocol 14:** pointer move, left button, the four keys via `SendInput`; coordinate mapping (neutral, tested); UIPI hint message; DPI manifest if needed (section 5.3); `FrameSource::remote_input` channel on a dedicated thread (like `mirrorwire-input` on macOS) | `mirrorwire-windows` (`input.rs`, `coords.rs`), `app/src/presenter/`, `build.rs` | step 6 | **No (14)** |
 | **P15** (**part A built 2026-12-05**: proto, net, Linux presenter, desktop viewer, protocol 15; the Windows crate only ignores and logs the new inputs; **part B / P15b = Android UI**; wire design: protocol.md 2a, D29) (shared milestone, **prioritised now, placed right after W2**; about 2 to 3 sessions across crates, the macOS plan's M3 minus the macOS part) | **Protocol 15 on Linux + Windows:** proto variants + tests, Linux presenter portal mapping, desktop viewer and Android viewer, `protocol.md`, `CHANGELOG.md`; the Windows mapping is W3. The macOS presenter ignores the variants until its own later milestone (D28). See the macOS plan M3 for the work list. | `crates/proto`, `crates/net`, `media/src/source/remote.rs`, viewers, docs | Linux part on the T480s | **YES: 14 -> 15** |
 | **W3** (about 1 session, after P15 part A, **BUILT 2026-12-05, not run on Windows hardware** (was: next): the wire is fixed, map `Key`/`Scroll`/`Pointer.button` in `input_map.rs`, HID usage -> scan code table, `ReleaseAll` for keys; `key_tap` is the four-key stopgap) | **Protocol 15 on Windows:** wheel, right/middle, arbitrary keys, per the shared wire design (section 6). The proto + Linux + viewers part is **not Windows work**; it is P15 (Q4 answered: now, Linux + Windows) | `mirrorwire-windows/input.rs`, `key_map.rs`; shared: `proto`, `net` tests, `media/source/remote.rs`, viewers, `protocol.md`, `CHANGELOG.md` | step 7 | No (15 from P15) |
-| **W4** (about 1.5 sessions, 450 to 700 LOC) | **Window capture + picker** (monitor/window list in the presenter UI, refresh, saved target, "window gone/minimised" message, input mapped to the window rectangle) | `mirrorwire-windows` (`windows.rs`, neutral picker model), `app/src/gui/`, settings | step 8 | No |
+| **W4 (BUILT 2026-12-05, not run on Windows hardware)** (about 1.5 sessions, 450 to 700 LOC) | **Window capture + picker** (monitor/window list in the presenter UI, refresh, saved target, "window gone/minimised" message, input mapped to the window rectangle) | `mirrorwire-windows` (`windows.rs`, neutral picker model), `app/src/gui/`, settings | step 8 | No |
 | **W5** (about 1.5 sessions, 300 to 450 LOC, plus a half-session spike) | **Krita pressure spike**, then the opt-in setting; **cursor as coordinates** (`GetCursorInfo` polling, cursor image, `CursorEvent`) with the Embedded fallback | `mirrorwire-windows` (`pen.rs`, `cursor.rs`), presenter cursor wiring, GUI | step 9; Krita installed | No (`pressure` exists since protocol 11) |
 | **W6** (about 1 session, 200 to 350 LOC of script/CI/docs) | **Packaging, CI, docs:** manifest, README.txt wording, firewall message and command (section 8), `testing.md`, `architecture.md`, `roadmap.md` (item 7 step 3 moved), `CHANGELOG.md`. No release | `.github/workflows/*`, `build.rs`, `README.md`, docs | end-to-end; SmartScreen photo | No |
 | **W8** (optional, own milestone, only if the owner wants borderless capture; estimate 2 sessions, 400 to 600 LOC) | **Borderless full-screen via DXGI:** a second `CaptureBackend` (section 3.4) using DXGI Desktop Duplication, monitor only (no window capture), own D15 addendum, the same handoff, a GUI choice "borderless full-screen (no window capture)". | `mirrorwire-windows/src/sys/dxgi.rs`, GUI target picker | latency and border check | No |

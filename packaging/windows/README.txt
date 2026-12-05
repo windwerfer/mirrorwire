@@ -7,11 +7,14 @@ Windows may show a SmartScreen page for an unsigned program: "More info" -> "Run
 Viewer: works as before.
 
 Presenter (early, NOT TESTED ON REAL HARDWARE YET): the Presenter button shares one monitor
-of this PC. It needs Windows 10 version 2004 (build 19041) or newer; on older Windows the
+or one window of this PC (the "Share" list in the presenter window: pick a monitor or a window,
+Refresh lists them again, the filter box narrows the windows; the choice is remembered; a
+minimised window pauses until you restore it; a closed window ends the sharing). It needs Windows 10 version 2004 (build 19041) or newer; on older Windows the
 button is off and says why. Mirror only (no extra virtual screen). While sharing, Windows
-draws a yellow border around the shared monitor; that is normal and it is not in the picture
+draws a yellow border around the shared monitor or window; that is normal and it is not in the picture
 the viewer gets. The viewer's pen pointer, left, right and middle click, scroll wheel and keyboard
-(with Pen on; keys are physical, so this PC's keyboard layout decides the letters) control this PC, except windows that run as administrator (Task Manager as
+(with Pen on; keys are physical, so this PC's keyboard layout decides the letters) control this PC (when a window is shared they act on the screen where that window is, so a
+window in front of it gets them instead), except windows that run as administrator (Task Manager as
 administrator, permission prompts): Windows blocks input into them, and the window shows a
 hint. Not yet tested on a real Windows PC. Pairing is the same as on
 Linux (the code shown in the window, once per viewer).

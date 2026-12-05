@@ -24,6 +24,14 @@
   reproducibility must be rechecked at the next release (the APK code changed).
 
 ### Added
+- **Windows presenter: share a window, and a list to pick a monitor or window (W4; built, NOT
+  tested on a real Windows PC).** The presenter window has a "Share" list (every monitor, then
+  the open windows; Refresh; a filter box); picking one switches the capture without a dialog and
+  is remembered (`capture_target` in `settings.json`; a window is found again by its class and
+  title, otherwise the main monitor is used and the window says so). Pen and keys are mapped onto
+  the shared window, follow it when it moves or is resized, and pause while it is minimised; a
+  closed window ends the sharing with a readable message. New Win32 calls only in the existing
+  `sys/` unsafe module (+55 unsafe lines in 7 sites, listed in the plan, section 9.2d).
 - **Windows presenter, first step (W1, decision D28; built, NOT tested on real Windows hardware).**
   The Windows app can present a monitor on **Windows 10 version 2004 (build 19041) or newer**:
   Windows.Graphics.Capture capture (new crate `mirrorwire-windows`), encoder order NVENC, AMF,

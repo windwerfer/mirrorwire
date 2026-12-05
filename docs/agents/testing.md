@@ -715,6 +715,20 @@ screen**, not logs. So:
   and PipeWire: on a box without PipeWire dev libs they are type-checked and `remote.rs` tested in
   a scratch crate with `ashpd` only (a symlinked copy of `remote.rs` + `remote/`); real hardware
   steps are in HANDOFF.
+- **Windows presenter window capture (W4):** `mirrorwire-windows` tests (`window.rs`,
+  `target.rs`, `plan.rs`, `input_map.rs`) cover which windows are listed (invisible, cloaked, tool,
+  owned, own-process, untitled and tiny ones are not; minimised ones are, with their tiny
+  rectangle), the text cleaning and length bounds, the 100-entry cap and OS order, the saved
+  form's round trip and every unreadable string (empty parts, no separator, 10 000 characters),
+  finding a saved window by class and title (not by handle), the rename-follows-only-if-unique
+  rule, the fallback notes (not open, minimised, monitor gone), the picker entries and filter,
+  the minimised/closed watch (one line shown once, cleared on restore, closed ends the
+  capture), the plan for a window (border text, backend capability), and the pointer mapped
+  onto a window rectangle (first and last pixel, negative origin, partly off-desktop,
+  empty). `mirrorwire-net`: the `capture_target` setting saves alone and is forgotten with
+  `None`. `mirrorwire-app`: a changed target reopens the capture once; the egui picker draws
+  every kind of row. The real `EnumWindows`, `CreateForWindow`, minimise/restore behaviour and the
+  rectangle-versus-picture question are **hardware steps** (HANDOFF), not run anywhere.
 - **Windows presenter input, protocol 15 (W3):** `mirrorwire-windows` tests cover the HID usage
   -> scan code table (`key_map.rs`: every accepted key mapped, only the two ISO keys that share a
   code in Microsoft's table collide, extended flag on the navigation block, arrows, keypad `/`

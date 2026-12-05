@@ -63,9 +63,10 @@ available. TLS 1.3 with a pinned certificate and a one-time pairing code.
 - **Platforms:** presenter on Linux (Wayland-first; Flatpak and AppImage) and on **macOS 12.3+**
   (mirror only; pen pointer, left click and the four remote keys need the Accessibility
   permission; new and not yet tested on a Mac) and, in an early form, on **Windows 10 2004
-  (build 19041) or newer** (one monitor via Windows.Graphics.Capture, mirror only, yellow border while sharing; pen
-  pointer, left click and the four remote keys work except into windows running as
-  administrator; built in CI, not yet tested on a real Windows PC). Viewer on Linux,
+  (build 19041) or newer** (one monitor or one window, picked from a list in the presenter
+  window, via Windows.Graphics.Capture, mirror only, yellow border while sharing; pen
+  pointer, clicks, scroll and keys work except into windows running as
+  administrator, and with a shared window they act on the screen where the window is; built in CI, not yet tested on a real Windows PC). Viewer on Linux,
   macOS 10.13+ (Intel and Apple Silicon), Windows 10 (zip from the Build workflow) and Android 8+
   (arm64). A browser viewer is planned.
 - **Cursor as coordinates:** the cursor is sent separately and drawn by the viewer, so it moves

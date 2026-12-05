@@ -309,7 +309,7 @@ target), **planned**, **idea**. Update this file when an item moves.
    (`--no-default-features --features gui`; no portal, no PipeWire), FFmpeg from a shared LGPL
    build (BtbN) via `FFMPEG_DIR`. Not yet run on a real Windows machine. Step 2 (**built 2026-11-18**, `Windows viewer` job in build.yml: zip with mirrorwire.exe, LGPL
    FFmpeg DLLs, licence files and a README; `--version` smoke test only, never run on a real
-   Windows machine; an FFmpeg-free zip is a later option, decode speed unchecked). Step 3 (**W1 and W2 (input) built 2026-12-04, D28, not yet run on Windows hardware**; W3+ in [windows-presenter-plan.md](windows-presenter-plan.md)): presenter
+   Windows machine; an FFmpeg-free zip is a later option, decode speed unchecked). Step 3 (**W1 and W2 (input) built 2026-12-04, W3 (protocol 15 input) and W4 (window capture + monitor/window list) built 2026-12-05, D28, none yet run on Windows hardware**; W5+ in [windows-presenter-plan.md](windows-presenter-plan.md)): presenter
    capture via Windows Graphics Capture / DXGI, no admin prompts; encoder via FFmpeg
    (h264_mf/NVENC/QSV/AMF or x264 is not available in LGPL builds, so check). Firewall on
    Windows: `net/firewall.rs` is a no-op there; a message must tell the user to allow the
@@ -558,7 +558,7 @@ Found while writing these docs (2026-11-12, commit `f7677c7`). Fix them in their
   (Extend deferred), FFmpeg encoders nvenc/amf/qsv/h264_mf/libopenh264 (last)/FilmCraft,
   `SendInput`, window capture in v1, unsigned. Milestones W1 (WGC capture + encode), W2 (input
   on protocol 14), **P15 (protocol 15, shared, now for Linux + Windows; macOS later)**, W3
-  (Windows protocol 15 mapping), W4 (window picker), W5 (Krita pen test + cursor), W6
+  (Windows protocol 15 mapping, built), W4 (window picker, built), W5 (Krita pen test + cursor), W6
   (packaging/docs), optional W1b, W7, W8 ([windows-presenter-plan.md](windows-presenter-plan.md)
   section 12). Step 3 of item 7 below is superseded by this entry. Test machine still unknown
   (not blocking).
