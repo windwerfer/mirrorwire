@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Security tooling
+- Helper scripts `count-unsafe.py` and `windows-import-check.py` confine their path argument (Sonar S8707); CodeQL skips the vendored `vendor/` tree (two false positives, decisions.md D31).
+
 ### Changed (BREAKING: protocol 15 -> 16)
 - **Protocol 16: presenter, desktop viewer and Android APK must be updated together** (a peer with
   another version is rejected with an "update both devices" message; no compatibility, D6). New

@@ -1,0 +1,6 @@
+# CodeQL configuration for .github/workflows/codeql.yml.
+# Only the vendored third-party winit copy is skipped (vendor/winit, see
+# vendor/winit/MIRRORWIRE.md and decisions.md D31). MirrorWire's own crates, scripts and
+# workflows stay fully scanned. Do not widen this list without the owner.
+paths-ignore:
+  - vendor
