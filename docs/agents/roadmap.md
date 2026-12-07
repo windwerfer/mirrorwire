@@ -526,6 +526,30 @@ need access a browser cannot give).
 
 Found while writing these docs (2026-11-12, commit `f7677c7`). Fix them in their own commits.
 
+- **Carried over from the HANDOFF archive (2026-12-07).** Open items of the sections moved to
+  [handoff-archive.md](handoff-archive.md); hardware checks are in
+  [hardware-tests.md](hardware-tests.md). Details in the archive section named in brackets.
+  - Presenter UDP port held ~9.5 s (the QUIC idle timeout) by the old quinn endpoint after a
+    restart, in about 1 of 25 runs and often under parallel load; the holder inside quinn was not
+    found ("Viewer reconnect after presenter restart", 2026-11-28).
+  - mdns-sd 0.21 → 0.22.1 skipped: renamed APIs, `ServiceDaemon::new()` can now fail (needs a GUI
+    message), needs a discovery run on Mac, Android and Fedora. eframe/egui 0.38 only together
+    with a `vendor/winit` review ("Dependency review", 2026-12-04).
+  - Windows: one staging texture for readback may be too slow at 4K (W1b decides); HDR monitors
+    give a non-BGRA format and only an error message ("Windows presenter W1").
+  - macOS: stable signing secrets for TCC grants are the owner's open item
+    ([macos-presenter-plan.md](macos-presenter-plan.md) §9.3.1).
+  - Pen pressure via uinput (D26): KWin/libinput accepting the virtual tablet and its screen
+    mapping with several screens or Extend were unverified when written; replace with
+    `ei_stylus` once KWin offers it through the RemoteDesktop portal ("Previous notes", Open
+    questions).
+  - Fuzz: does craft-libs `068e079c` fix the h264 `decoder.rs:532` subtract overflow? If so, drop
+    `continue-on-error` in `fuzz.yml` (same place).
+  - Miracast spike: occasional group-formation failure (GO-NEG status 10), link loss with the
+    laptop on 5 GHz and the group on 2.4 GHz, `bind-activation: dbus-client` untried, `NoRtp`
+    never seen on hardware, no GUI hint that only tapping MirrorWire in the Cast list works, the
+    `[verify]` facts in [miracast.md](miracast.md) §15 (same place).
+
 - **Viewer route through a VPN is silent (2026-11-16):** an Android always-on VPN routed the
   USB-tethering subnet into `tun0`; the viewer just never reached the presenter, with no hint in
   the window (AGENTS.md §1.8). The viewer could name the interface its route uses.

@@ -13,6 +13,7 @@ Start at [../../AGENTS.md](../../AGENTS.md) for the rules. These files are the m
 | [windows-presenter-plan.md](windows-presenter-plan.md) | Windows presenter plan (D28): WGC capture and backend seam, encoders, SendInput, protocol 15 (P15), milestones W1 to W8, owner answers |
 | [macos-presenter-plan.md](macos-presenter-plan.md) | macOS presenter plan (D27): ScreenCaptureKit, input, milestones M1 to M7 |
 | [hardware-tests.md](hardware-tests.md) | Open real-hardware checks per device combination, as a tick-off list (quick checks vs. needs a Claude session on the machine) |
+| [handoff-archive.md](handoff-archive.md) | Older `HANDOFF.md` sections, word for word; history only (AGENTS.md §4 has the 300-line rule) |
 | [roadmap.md](roadmap.md) | Next work, parked future ideas, open questions, known debt and doc/code mismatches |
 
 Keep these short and true. When code and a doc disagree, fix the one that is wrong in the same
