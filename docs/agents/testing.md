@@ -714,7 +714,7 @@ screen**, not logs. So:
   `pen::PenRouter`). The portal calls themselves (`remote/calls.rs`, `portal.rs`) need a portal
   and PipeWire: on a box without PipeWire dev libs they are type-checked and `remote.rs` tested in
   a scratch crate with `ashpd` only (a symlinked copy of `remote.rs` + `remote/`); real hardware
-  steps are in HANDOFF.
+  steps are in [hardware-tests.md](hardware-tests.md) §3.
 - **Typed text and Android remote mode, protocol 16 (P15 part B):** `mirrorwire-proto`
   (`input.rs`: accepted and refused characters, both bounds exactly, chunking on character
   boundaries and line ends; `control.rs`: `text` wire pin and malformed bodies),
@@ -728,7 +728,7 @@ screen**, not logs. So:
   a scroll never clicks, third finger, bounded table; `softkeys.rs`: text merging and order,
   one-shot modifiers, Ctrl+letter shortcut, Shift). `remote_ui.rs`, the egui side, compiles under
   NDK clippy only: gesture feel, key row layout, whether the soft keyboard opens and what a
-  NativeActivity delivers for umlauts and emoji are **phone steps** (HANDOFF). The Linux portal call
+  NativeActivity delivers for umlauts and emoji are **phone steps** ([hardware-tests.md](hardware-tests.md) §1). The Linux portal call
   was type-checked in a scratch crate (no PipeWire dev libs here).
 - **Windows presenter window capture (W4):** `mirrorwire-windows` tests (`window.rs`,
   `target.rs`, `plan.rs`, `input_map.rs`) cover which windows are listed (invisible, cloaked, tool,
@@ -743,7 +743,7 @@ screen**, not logs. So:
   empty). `mirrorwire-net`: the `capture_target` setting saves alone and is forgotten with
   `None`. `mirrorwire-app`: a changed target reopens the capture once; the egui picker draws
   every kind of row. The real `EnumWindows`, `CreateForWindow`, minimise/restore behaviour and the
-  rectangle-versus-picture question are **hardware steps** (HANDOFF), not run anywhere.
+  rectangle-versus-picture question are **hardware steps** ([hardware-tests.md](hardware-tests.md) §4d), not run anywhere.
 - **Windows presenter input, protocol 15 (W3):** `mirrorwire-windows` tests cover the HID usage
   -> scan code table (`key_map.rs`: every accepted key mapped, only the two ISO keys that share a
   code in Microsoft's table collide, extended flag on the navigation block, arrows, keypad `/`
@@ -760,7 +760,7 @@ screen**, not logs. So:
   sizes round-tripping under two readings of Windows' inverse mapping (floor and round; Microsoft
   does not document which). 125%/150% scaling is not a parameter: the process is Per-Monitor-V2
   aware (manifest), so rectangles and `SendInput` are physical pixels. Not covered without
-  Windows: `SendInput` itself, UIPI, the manifest taking effect; see HANDOFF for the hardware
+  Windows: `SendInput` itself, UIPI, the manifest taking effect; see [hardware-tests.md](hardware-tests.md) §4b for the hardware
   steps (plan 11.3 step 6).
 - **macOS link check (`ci.yml`, job `macos-link`, both slices)**: builds a probe and the real app
   (gui + FilmCraft, no FFmpeg) on `macos-15` (arm64, min 11.0) and `macos-15-intel` (x86_64, min
@@ -775,7 +775,7 @@ screen**, not logs. So:
   displays, edge values 0/65535 stay inside the display), `input_map` (move vs drag, stray
   release, the four keycodes) and `trust` (ask once, drop while untrusted, cached checks, grant
   and revocation) are pure and tested on Linux; posting real events needs a Mac with the
-  Accessibility permission (HANDOFF has the iMac steps). From Linux: `cargo check` / `clippy --target
+  Accessibility permission ([hardware-tests.md](hardware-tests.md) §5 has the iMac steps). From Linux: `cargo check` / `clippy --target
   x86_64-apple-darwin` and `aarch64-apple-darwin` work for `mirrorwire-macos` (the objc2 crates
   have no C build step); the app crate does not (the `ring` build script needs a macOS C
   toolchain), so the app's macOS code is only compiled by the macOS jobs.
