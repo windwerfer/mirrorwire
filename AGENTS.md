@@ -162,6 +162,16 @@ schedule so new advisories against existing pins are caught. Details:
 - **Never force-push, never rewrite pushed history** (`rebase -i`, `commit --amend`,
   `reset --hard` on pushed commits). Never delete branches or tags you didn't create.
 - After pushing, check that CI and Build go green. A red `main` is fixed before anything else.
+- **`HANDOFF.md` stays at 300 lines or fewer.** Before you add a section, check its length. If
+  it is over 300 lines, or would be once your section is in, first move the oldest sections
+  into [docs/agents/handoff-archive.md](docs/agents/handoff-archive.md) until it is at about
+  150 lines or fewer. Move whole sections, word for word, newest first, at the top of the
+  archive under a `# Archived <date>` line. A section can go once its work is finished or
+  superseded. Its open items must already be in
+  [hardware-tests.md](docs/agents/hardware-tests.md) (hardware checks),
+  [roadmap.md](docs/agents/roadmap.md) (open work, debt, questions) or
+  [decisions.md](docs/agents/decisions.md); move anything still open there first, so nothing is
+  left only in the archive. Archive in its own commit.
 
 ## 5. Ask the owner first
 
