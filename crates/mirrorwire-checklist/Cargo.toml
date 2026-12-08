@@ -1,0 +1,21 @@
+[package]
+name = "mirrorwire-checklist"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Owner's hardware test checklist (docs/agents/hardware-tests.md) as a small egui panel"
+
+# A dev tool for the owner's hardware rounds, shown only when Settings > Debug is on. Kept out
+# of the app and viewer code; the only workspace crate besides app/android that uses egui
+# (architecture.md).
+[lints]
+workspace = true
+
+[dependencies]
+# Same egui as eframe 0.37 in the app and Android crates: no new crate in the lockfile.
+egui = { version = "0.37", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true

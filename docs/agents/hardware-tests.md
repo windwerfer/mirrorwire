@@ -21,6 +21,10 @@ section once all its boxes are ticked and any failures have their own task.
 - Logs: Linux `journalctl --user -b --since "-10min" | grep -iE "kwin|mirrorwire|portal"`
   and the app log; Windows `%LOCALAPPDATA%\mirrorwire\mirrorwire.log`; macOS
   `~/Library/Logs/MirrorWire/mirrorwire.log`; Android `adb logcat | grep -i mirrorwire`.
+- **In the app:** Settings (gear) > Debug on, then "Hardware tests" on the start screen
+  lists the steps for the OS it runs on (the `Platforms:` line under each heading; keep that
+  format: `- [ ] Q  1.2 text`). Results are saved on the device; "Copy report" gives the
+  summary to paste to Claude, who then ticks the boxes here.
 - **Builds:** older SHAs in `HANDOFF.md` are superseded; use the build above for every row.
 
 ## Devices
@@ -53,6 +57,8 @@ Info needed about **W** before its first run: `winver` build, GPU + driver, CPU,
 
 ## 1. Linux presenter (L) → Android phone (P): protocol 16
 
+Platforms: linux, android
+
 Setup: APK on P, AppImage/Flatpak on L, same build. Phone menu (top right) > **Pen** on;
 accept KDE's RemoteDesktop dialog on L.
 
@@ -71,6 +77,8 @@ accept KDE's RemoteDesktop dialog on L.
 
 ## 2. Linux presenter (L) → Android tablet (T): pen, reconnect, decoder
 
+Platforms: linux, android
+
 - [ ] Q  2.1 **Local pen dot:** Pen on, hover the stylus: white dot with dark ring follows at once; while drawing the dot leads, the line and the dimmed remote cursor follow. Also in "Wacom pen (no video)" and "Pen only". Pen off: no dot, remote cursor full brightness.
 - [ ] Q  2.2 **Pen only (ignore fingers):** palm and fingers do not move or click on L; stylus hover and drawing still work with the palm down. Holding a finger then switching the option on leaves no button pressed.
 - [ ] Q  2.3 **PhotoCraft tool buttons:** quick stylus taps (and finger taps) select each tool.
@@ -82,6 +90,8 @@ accept KDE's RemoteDesktop dialog on L.
 - [ ] C  2.9 The "keyframe request right after an IDR is dropped" fix (2026-11-17): no freeze at encoder reopens with VAAPI (`h264_vaapi`, adaptive bitrate) over a few minutes.
 
 ## 3. Linux presenter (L) → desktop viewer (D): protocol 15, presenter fixes
+
+Platforms: linux
 
 Pen on in the viewer for 3.1–3.8 (keys/scroll/extra buttons only flow with Pen on).
 
@@ -101,6 +111,8 @@ Pen on in the viewer for 3.1–3.8 (keys/scroll/extra buttons only flow with Pen
 - [ ] C  3.14 **Colour fringes, VAAPI:** same as 3.13 with VAAPI, then once with `--encoder x264` side by side. *(Possible ~0.5 px chroma shift from the iHD driver; a fix needs measuring photos, not guessing.)*
 
 ## 4. Windows presenter (W) → desktop viewer (D), then → phone (P)
+
+Platforms: windows
 
 Unzip `MirrorWire-windows.zip`, run `mirrorwire.exe` (SmartScreen: More info > Run anyway;
 firewall: Private networks). Pair from D. Grep the log for `monitor:`, `capture:`, `encoder`,
@@ -149,6 +161,8 @@ firewall: Private networks). Pair from D. Grep the log for `monitor:`, `capture:
 
 ### 4e. Protocol 16 on Windows (W → P)
 
+Platforms: windows, android
+
 - [ ] Q  4.30 Phone: two-finger scroll, long-press right click, tap/drag on W.
 - [ ] Q  4.31 Key row (Esc, Tab, arrows, Enter, Bksp, Ctrl+A) in Notepad.
 - [ ] C  4.32 Soft keyboard `Grüße äöü ß` and an emoji into Notepad (`SendInput` Unicode). An app that ignores it is a finding; note which.
@@ -158,6 +172,8 @@ firewall: Private networks). Pair from D. Grep the log for `monitor:`, `capture:
 - W5: Krita pressure spike (`InjectSyntheticPointerInput`) and cursor as coordinates: needs Krita on W and a Claude session on W.
 
 ## 5. macOS presenter (M, iMac 2017) → desktop viewer (D)
+
+Platforms: macos
 
 Install the DMG, drag to Applications, start **from Finder** (right-click > Open the first time).
 
@@ -185,6 +201,8 @@ Protocol 15/16 input on macOS is not built (macOS ignores scroll, right/middle, 
 `text`); nothing to test there yet.
 
 ## 6. Any presenter → iMac 2011 (O) as viewer
+
+Platforms: macos
 
 - [ ] Q  6.1 The DMG opens. Pressing Presenter shows the readable "screen capture could not start on this Mac (unsupported or patched hardware …)" message, not a crash. (It runs macOS 15 via OCLP, so the 12.3 gate does not grey the button.)
 - [ ] C  6.2 Viewer connects to L. *(Earlier log: `videotoolbox did not produce a hardware frame … using software pixels` and network ~500 ms at 2.9 ms RTT; nobody has looked at this. Claude on O or with its log.)*

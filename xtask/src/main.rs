@@ -17,6 +17,8 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("miracast-loopback", &[]),
     ("mirrorwire-proto", &[]),
     ("mirrorwire-film", &[]),
+    // The owner's hardware test checklist panel (dev tool, egui only, shown with Debug on).
+    ("mirrorwire-checklist", &[]),
     ("mirrorwire-media", &["mirrorwire-proto", "mirrorwire-film"]),
     ("mirrorwire-net", &["mirrorwire-proto"]),
     // macOS capture (D27): implements media's `FrameSource`; the only crate with `unsafe` on
@@ -37,13 +39,19 @@ const LAYERS: &[(&str, &[&str])] = &[
             "mirrorwire-media",
             "mirrorwire-net",
             "mirrorwire-film",
+            "mirrorwire-checklist",
             "mirrorwire-macos",
             "mirrorwire-windows",
         ],
     ),
     (
         "mirrorwire-android",
-        &["mirrorwire-proto", "mirrorwire-net", "mirrorwire-film"],
+        &[
+            "mirrorwire-proto",
+            "mirrorwire-net",
+            "mirrorwire-film",
+            "mirrorwire-checklist",
+        ],
     ),
 ];
 
