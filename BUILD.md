@@ -88,8 +88,8 @@ the stats and the row. In pen mode the viewer draws its own pen dot at the stylu
 which decoder the phone uses (`hardware decoder …`, or `SOFTWARE decoder FilmCraft (pure Rust)`
 when no hardware decoder works, with the reason a hardware one was skipped, and `GPU output` or `CPU copy` for how pictures reach the screen),
 the decode time, and `in / decoded / shown fps`; if the picture
-stops while frames still arrive, a red line names the stuck step. The home-screen switch
-**Software decoder (FilmCraft)** skips the hardware decoder, for comparison. Logs:
+stops while frames still arrive, a red line names the stuck step. The switch
+**Software decoder (FilmCraft)** in Settings (⚙, top right of the home screen) skips the hardware decoder, for comparison. Logs:
 `adb logcat -s mirrorwire`.
 
 Launching the app without arguments opens a start screen with **Present this screen**
@@ -98,12 +98,14 @@ the button is disabled with a message and the Mac is a viewer only). The present
 code and QR, the viewer status, a short firewall note, a live quality panel (bitrate,
 CBR/VBR/CQP/ICQ, keyint) and a collapsed **Details** section (encoder, capture path,
 FEC, frame rate, connection attempts); the window scrolls on small screens. The default port is
-UDP 47800; it can be changed in the start screen (saved for next time), with
+UDP 47800; it can be changed in Settings (⚙, top right of the start screen; saved for next time), with
 `--port`, or with `MIRRORWIRE_PORT`. The mDNS announcement and the QR/link already
-include the port, so the viewer finds it automatically. The start screen's **Advanced**
-section also has **Use the FilmCraft encoder** (saved in `settings.json`): the presenter
+include the port, so the viewer finds it automatically. Settings also has
+**Use the FilmCraft encoder** (saved in `settings.json`): the presenter
 then starts with FilmCraft instead of VAAPI/x264. It is always on, and greyed out, in a
-build without FFmpeg. Firewall handling is described
+build without FFmpeg. Settings › **Debug** (off by default) adds a **Hardware tests** button at the bottom of the
+start screen: the owner's checklist from `docs/agents/hardware-tests.md`, filtered to this OS,
+with results saved in `hardware-tests.json` in the config directory. Firewall handling is described
 under [Firewall](README.md#firewall). **View** lists
 presenters and, while connecting, a staged status (handshake, certificate, pairing,
 first frame) plus a copyable log. After a timeout it shows the same short firewall
@@ -190,8 +192,8 @@ the encoder's rate in those modes), `--qp 18`, `--keyint` (frames; 0 = 10 s),
 `--no-dmabuf` (capture through shared memory instead of zero-copy GPU buffers).
 `filmcraft` is an optional pure-Rust H.264 encoder for comparison (built into the Flatpak
 and AppImage; from source add `--features filmcraft`). It does not scale: omit `--size`. A build without FFmpeg (`--no-default-features --features gui,filmcraft`) has only this encoder and FilmCraft's decoder. It can also be switched live in the
-presenter window under Quality › Encoder, or chosen for every start under Advanced on the
-start screen (useful when the default encoder fails before the presenter window opens). FFmpeg (VAAPI, then x264) stays the default.
+presenter window under Quality › Encoder, or chosen for every start in Settings (⚙ on the
+start screen) (useful when the default encoder fails before the presenter window opens). FFmpeg (VAAPI, then x264) stays the default.
 The default size is the native capture. `--size 1920x1080` (or `--width` / `--height`)
 overrides it and scales.
 

@@ -2,18 +2,19 @@
 
 ## 1. Crates and layering
 
-A Cargo workspace with six crates. Lower layers never depend on higher ones.
+A Cargo workspace: the product crates below, the `miracast-*` spike crates and `xtask`. Lower layers never depend on higher ones.
 
 | Layer | Crate | Job | May depend on |
 |---|---|---|---|
 | L0 | `mirrorwire-proto` | Wire format: datagram fragment header, fragmentation and reassembly, control messages (JSON over a length-prefixed stream), clock-offset estimation, latency statistics, protocol constants (`PROTOCOL_VERSION`, `ALPN`, `MDNS_SERVICE`, `DEFAULT_PORT`). **No I/O, no async, no FFmpeg.** | `bytes`, `serde`, `serde_json`, `anyhow`, `reed-solomon-simd` (FEC) only |
 | L0 | `mirrorwire-film` | The only crate that calls FilmCraft's decoders (`craft-video`, pinned here): `FilmDecoder` → tight I420 `Planes`, one worker thread, panics caught. Upgrades and measurements: [filmcraft.md](filmcraft.md). | `anyhow`, `craft-video` only |
+| L0 | `mirrorwire-checklist` | Dev tool: the owner's hardware test checklist (`docs/agents/hardware-tests.md`, built in) as an egui panel, filtered to this OS, results in `hardware-tests.json`. Shown only with Settings › Debug on. No network, no effect on mirroring. | `egui`, `serde`, `serde_json`, `tracing` only |
 | L1 | `mirrorwire-media` | Frame sources (test pattern, portal + PipeWire), H.264 encoder (`Encoder` enum: FFmpeg VAAPI / VideoToolbox / x264 behind cargo feature `ffmpeg`, or pure-Rust FilmCraft behind `filmcraft`), H.264 decoders behind the `VideoDecoder` trait (FFmpeg hardware/software in `decode.rs`, FilmCraft's pure-Rust decoder from `mirrorwire-film` in `film_decode.rs`, the default software decoder except on macOS), YUV→RGBA conversion, the capture→encode loop and the `VideoSink` trait. | `mirrorwire-proto`, `mirrorwire-film` |
 | L1 | `mirrorwire-net` | Identity (self-signed cert), pinned TLS verifiers, QUIC presenter/viewer sessions, pairing (`paired_viewers.json`, pairing code, `mirrorwire://` URI, QR), mDNS announce/browse, persisted presenter and viewer settings (`settings.json`), Linux firewall detection and a best-effort firewalld D-Bus open-port request. | `mirrorwire-proto` |
 | L2 | `mirrorwire-macos` | macOS presenter (D27): ScreenCaptureKit display capture as a `FrameSource` (`ScreenSource`), the runtime gate (macOS 12.3), Screen Recording state and messages, picture size choice, Mirror-only rule, and (M2) pen/key input. Platform-neutral logic (`gate`, `access`, `size`, `mode`, `wait`, `coords`, `input_map`, `trust`) is safe and unit-tested on Linux; `sys.rs` is the **only** module with `unsafe` (D15); `screen.rs` is the safe `ScreenSource`; non-macOS builds get a stub with the same API. Depended on by `mirrorwire-app` on macOS only (its media dependency forces the `filmcraft` feature, the last encoder fallback). | `mirrorwire-proto`, `mirrorwire-media` |
 | L2 | `mirrorwire-windows` | Windows presenter (D28): Windows.Graphics.Capture monitor capture as a `FrameSource` (`ScreenSource`), the runtime gate (build 19041, `RtlGetVersion` + API checks), monitor model/identity, DPI and coordinate maths, texture-copy arithmetic, start plan with the `CaptureBackend` seam (WGC only), Mirror-only rule. Platform-neutral logic (`gate`, `mode`, `monitor`, `window`, `target`, `coords`, `handoff`, `plan`, `input_map`, `key_map`) is safe and unit-tested on Linux; `src/sys/` is the **only** module tree with `unsafe` (D15); `capture/` (backend trait + `wgc`) and `screen.rs` are safe; non-Windows builds get a stub. Depended on by `mirrorwire-app` on Windows only. | `mirrorwire-proto`, `mirrorwire-media` |
 | L2 | `mirrorwire-app` | The `mirrorwire` binary: CLI (`present`, `view`, `view --headless`, `discover`), presenter and viewer glue, the egui GUI (start screen, presenter status, viewer list, video, stats overlay), and on Linux the opt-in pen pressure (`pen/`: system check and fix text, the virtual uinput pen via the `evdev` crate, the router between it and the portal, on its own `remote-input` thread so no input call runs on the network runtime; D26). | all of the above |
-| L2 | `mirrorwire-android` | The Android viewer: `libmirrorwire_android.so` loaded by the APK. egui (glow) via `android-activity` NativeActivity, MediaCodec decode (`ndk` crate, `AImageReader` → CPU BT.601 limited range → texture), the viewer receive loop. No FFmpeg. On non-Android targets only its pure helpers (`h264`, `yuv`) compile, so host `cargo test` covers them. | `mirrorwire-proto`, `mirrorwire-net`, `mirrorwire-film` |
+| L2 | `mirrorwire-android` | The Android viewer: `libmirrorwire_android.so` loaded by the APK. egui (glow) via `android-activity` NativeActivity, MediaCodec decode (`ndk` crate, `AImageReader` → CPU BT.601 limited range → texture), the viewer receive loop. No FFmpeg. On non-Android targets only its pure helpers (`h264`, `yuv`) compile, so host `cargo test` covers them. | `mirrorwire-proto`, `mirrorwire-net`, `mirrorwire-film`, `mirrorwire-checklist` |
 
 ```
 mirrorwire-proto  <-  mirrorwire-media
@@ -32,7 +33,8 @@ Rules:
   `miracast-*` crates do Wi-Fi Direct, RTSP and RTP/TS; the app's `VideoDecoder` decodes, sized
   from the stream's SPS; the GUI's video view is unchanged. No `mirrorwire-*` crate depends on
   the `miracast-*` crates; only the app, and only with the feature. See [miracast.md](miracast.md).
-- **Only `mirrorwire-app` and `mirrorwire-android` know about egui/eframe** (and only the app
+- **Only `mirrorwire-app` and `mirrorwire-android` know about egui/eframe** (exception: the
+  dev-tool crate `mirrorwire-checklist`, which is only an egui panel) (and only the app
   about clap and tracing-subscriber). Library crates
   log through `tracing` and return `anyhow::Result`.
 - **`unsafe` is avoided (D15).** Today it exists as FFI in `mirrorwire-media` (`encode.rs`,

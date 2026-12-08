@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- Start screen (desktop and Android): the rarely needed settings moved behind a ⚙ Settings button in the top-right corner (desktop: UDP port, FilmCraft encoder, formerly "Advanced"; Android: the software-decoder switch). Settings ends with a **Debug** toggle, off by default; when on, a **Hardware tests** button shows the owner's test checklist for this OS (new dev-tool crate `mirrorwire-checklist`; results saved in `hardware-tests.json` in the config directory).
+
 ### Security tooling
 - `packaging/android/build-apk.sh` uses `[[` in its conditionals (Sonar S7688, behaviour unchanged); Dependabot groups minor/patch updates per ecosystem and ignores the vendored `winit`.
 - Helper scripts `count-unsafe.py` and `windows-import-check.py` confine their path argument (Sonar S8707); CodeQL skips the vendored `vendor/` tree (two false positives, decisions.md D31).

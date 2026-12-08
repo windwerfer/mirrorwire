@@ -34,7 +34,7 @@ upstream is fixed in that one crate.
    ```
    Expect: every access unit gives one picture ("0 calls without a picture"), 0 errors, and a P
    time no worse than §3. Then the loopback with `--software-decode` and, for Android, the
-   tablet with the home-screen **Software decoder (FilmCraft)** switch.
+   tablet with the **Software decoder (FilmCraft)** switch in Settings (⚙ on the home screen).
 5. Encoder: `cargo test -p mirrorwire-media --no-default-features --features filmcraft`
    (pure-Rust round trip) and, with FFmpeg, the `bench_filmcraft_vs_x264` bench
    ([testing.md](testing.md) §3.1).

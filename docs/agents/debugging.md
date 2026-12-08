@@ -114,7 +114,7 @@ shown picture's arrival time; seconds there while the counters move means stale 
   starting at a presenter encoder reopen; the same stream decoded fine in FFmpeg. To check:
   dump the presenter's H.264 and decode it with `ffmpeg`, then compare with an `adb exec-out
   screencap -p`. Since then the software fallback is FilmCraft, not the platform decoders.
-- Comparing decoders on one device: tick **Software decoder (FilmCraft)** on the home screen;
+- Comparing decoders on one device: tick **Software decoder (FilmCraft)** in Settings (⚙ on the home screen);
   line 2 then reads `SOFTWARE decoder FilmCraft (pure Rust), GPU output (software decoder
   chosen on the home screen)` and `decode` is FilmCraft's time per access unit.
 
