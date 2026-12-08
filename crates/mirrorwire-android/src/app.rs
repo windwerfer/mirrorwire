@@ -100,8 +100,24 @@ struct ViewerApp {
     gpu_off: Option<String>,
     /// The GPU renderer has a picture for this session.
     gpu_picture: bool,
-    /// Home-screen switch: skip the hardware decoders and use FilmCraft.
+    /// Settings switch: skip the hardware decoders and use FilmCraft.
     force_software: bool,
+    /// Which page shows while no session runs.
+    page: Page,
+    /// Settings › Debug (saved): the home screen shows "Hardware tests".
+    debug: bool,
+    /// The hardware test checklist, opened on first use.
+    checklist: Option<mirrorwire_checklist::Checklist>,
+}
+
+/// The pages shown while no session runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Home,
+    /// Home › ⚙: decoder choice and Debug.
+    Settings,
+    /// Home › "Hardware tests" (Settings › Debug on).
+    Tests,
 }
 
 impl ViewerApp {
@@ -134,6 +150,7 @@ impl ViewerApp {
             }
         };
         let show_stats = mirrorwire_net::settings::show_stats_saved(&data_dir);
+        let debug = mirrorwire_net::settings::debug_saved(&data_dir);
         let min_bitrate_kbps = mirrorwire_net::settings::min_bitrate_saved(&data_dir);
         let powerpoint = mirrorwire_net::settings::viewer_choice_saved(
             &data_dir,
@@ -191,6 +208,9 @@ impl ViewerApp {
             gpu_off,
             gpu_picture: false,
             force_software: false,
+            page: Page::Home,
+            debug,
+            checklist: None,
         })
     }
 
@@ -278,6 +298,14 @@ impl ViewerApp {
     }
 
     fn home_ui(&mut self, ui: &mut egui::Ui) {
+        let size = egui::vec2(48.0, 48.0);
+        let rect =
+            egui::Rect::from_min_size(ui.max_rect().right_top() - egui::vec2(size.x, 0.0), size);
+        if ui.put(rect, egui::Button::new("")).clicked() {
+            self.page = Page::Settings;
+        }
+        let color = ui.visuals().text_color();
+        chrome::paint_icon(ui.painter(), rect.shrink(12.0), chrome::Icon::Gear, color);
         ui.heading("MirrorWire viewer");
         ui.add_space(8.0);
         if let Some(err) = &self.error {
@@ -294,10 +322,6 @@ impl ViewerApp {
         });
         keypad(ui, &mut self.code);
         ui.weak("Only needed the first time; the presenter then remembers this device.");
-        ui.checkbox(
-            &mut self.force_software,
-            "Software decoder (FilmCraft) instead of the hardware one",
-        );
         ui.separator();
 
         ui.label("Presenters on this network:");
@@ -375,6 +399,56 @@ impl ViewerApp {
             "MirrorWire {}  ·  logs: adb logcat -s mirrorwire",
             env!("CARGO_PKG_VERSION")
         ));
+        if self.debug {
+            ui.add_space(8.0);
+            if ui
+                .add(egui::Button::new("Hardware tests").min_size(egui::vec2(200.0, 44.0)))
+                .clicked()
+            {
+                self.page = Page::Tests;
+            }
+        }
+    }
+
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .add(egui::Button::new("Back").min_size(egui::vec2(120.0, 44.0)))
+            .clicked()
+        {
+            self.page = Page::Home;
+        }
+        ui.heading("Settings");
+        ui.add_space(8.0);
+        ui.checkbox(
+            &mut self.force_software,
+            "Software decoder (FilmCraft) instead of the hardware one",
+        );
+        ui.separator();
+        if ui
+            .checkbox(&mut self.debug, "Debug: show the hardware test checklist")
+            .changed()
+        {
+            if let Err(e) = mirrorwire_net::settings::save_debug(&self.data_dir, self.debug) {
+                self.error = Some(format!("Could not save the debug choice: {e:#}"));
+            }
+        }
+        if let Some(err) = &self.error {
+            ui.colored_label(egui::Color32::LIGHT_RED, err);
+        }
+    }
+
+    fn tests_ui(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .add(egui::Button::new("Back").min_size(egui::vec2(120.0, 44.0)))
+            .clicked()
+        {
+            self.page = Page::Home;
+            return;
+        }
+        let dir = self.data_dir.clone();
+        self.checklist
+            .get_or_insert_with(|| mirrorwire_checklist::Checklist::open(&dir))
+            .ui(ui);
     }
 
     fn connecting_ui(&mut self, ui: &mut egui::Ui, status: &session::Status) {
@@ -1098,7 +1172,13 @@ impl eframe::App for ViewerApp {
                 self.apply_pen_filter(&ctx, false, None);
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.add_space(32.0); // status bar
-                    egui::ScrollArea::vertical().show(ui, |ui| self.home_ui(ui));
+                    match self.page {
+                        Page::Home => {
+                            egui::ScrollArea::vertical().show(ui, |ui| self.home_ui(ui));
+                        }
+                        Page::Settings => self.settings_ui(ui),
+                        Page::Tests => self.tests_ui(ui),
+                    }
                 });
             }
         }

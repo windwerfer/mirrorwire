@@ -45,6 +45,8 @@ pub enum Icon {
     Menu,
     Pen,
     Disconnect,
+    /// The start screen's Settings button.
+    Gear,
 }
 
 impl Icon {
@@ -54,6 +56,7 @@ impl Icon {
             Icon::Menu => "Menu",
             Icon::Pen => "Pen",
             Icon::Disconnect => "Disconnect",
+            Icon::Gear => "Settings",
         }
     }
 }
@@ -270,6 +273,18 @@ pub fn paint_icon(painter: &egui::Painter, r: egui::Rect, icon: Icon, color: egu
                 .collect();
             painter.add(egui::Shape::line(points, stroke));
             painter.line_segment([p(0.5, 0.0), p(0.5, 0.5)], stroke);
+        }
+        Icon::Gear => {
+            // A ring with eight teeth and a hole.
+            let center = p(0.5, 0.5);
+            let tooth = egui::Stroke::new(s * 0.16, color);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::TAU / 8.0;
+                let d = egui::vec2(a.cos(), a.sin());
+                painter.line_segment([center + d * (s * 0.3), center + d * (s * 0.48)], tooth);
+            }
+            painter.circle_stroke(center, s * 0.3, stroke);
+            painter.circle_stroke(center, s * 0.1, stroke);
         }
     }
 }

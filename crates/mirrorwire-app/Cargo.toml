@@ -15,7 +15,7 @@ path = "src/main.rs"
 default = ["gui", "portal", "ffmpeg", "miracast"]
 # FFmpeg-backed encode/decode (off: pure-Rust build, FilmCraft only; needs `filmcraft`).
 ffmpeg = ["mirrorwire-media/ffmpeg"]
-gui = ["dep:eframe"]
+gui = ["dep:eframe", "dep:mirrorwire-checklist"]
 portal = ["mirrorwire-media/portal"]
 filmcraft = ["mirrorwire-media/filmcraft"]
 static-ffmpeg = ["mirrorwire-media/static-ffmpeg"]
@@ -37,6 +37,8 @@ clap = { version = "4", features = ["derive"] }
 mirrorwire-proto = { path = "../mirrorwire-proto" }
 mirrorwire-media = { path = "../mirrorwire-media", default-features = false }
 mirrorwire-net = { path = "../mirrorwire-net" }
+# Settings > Debug: the owner's hardware test checklist panel.
+mirrorwire-checklist = { path = "../mirrorwire-checklist", optional = true }
 eframe = { version = "0.37", optional = true, default-features = false, features = ["glow", "wgpu", "default_fonts", "wayland", "x11", "clipboard"] }
 dirs = "7"
 

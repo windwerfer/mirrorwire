@@ -32,6 +32,7 @@ mod pen;
 mod present;
 mod remote_input;
 mod scan;
+mod settings;
 #[cfg(windows)]
 mod share;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -143,6 +144,10 @@ enum Screen {
     /// "View your Android device (Miracast-compatible)" (D21, D22; feature `miracast`).
     #[cfg_attr(not(all(feature = "miracast", target_os = "linux")), allow(dead_code))]
     Miracast,
+    /// Start screen › ⚙: port, encoder, Debug.
+    Settings,
+    /// Start screen › "Hardware tests" (Settings › Debug on).
+    Tests,
 }
 
 /// The running Miracast flow next to `watching` (feature `miracast`; `()` without it).
@@ -213,6 +218,7 @@ pub fn run(
                 use mirrorwire_net::settings::{viewer_choice_saved, ViewerChoice};
                 let powerpoint = viewer_choice_saved(&config_dir, ViewerChoice::PowerPoint, false);
                 let pixel_exact = viewer_choice_saved(&config_dir, ViewerChoice::PixelExact, false);
+                let debug = mirrorwire_net::settings::debug_saved(&config_dir);
                 let mut app = MirrorApp {
                     identity,
                     runtime: handle,
@@ -268,6 +274,8 @@ pub fn run(
                     keyint_sec: 10,
                     encoder: EncoderBackend::Auto,
                     use_filmcraft,
+                    debug,
+                    checklist: None,
                     pen_rights_open: false,
                     pen_rights_note: None,
                     firewall_fix: None,
@@ -379,9 +387,13 @@ struct MirrorApp {
     qp: u32,
     keyint_sec: u32,
     encoder: EncoderBackend,
-    /// Start screen › Advanced: present with the FilmCraft encoder (saved). Always on in a
+    /// Settings: present with the FilmCraft encoder (saved). Always on in a
     /// build without FFmpeg, where FilmCraft is the only encoder.
     use_filmcraft: bool,
+    /// Settings › Debug (saved): the start screen shows "Hardware tests".
+    debug: bool,
+    /// The hardware test checklist, opened on first use.
+    checklist: Option<mirrorwire_checklist::Checklist>,
     /// Start screen: the ✏ info box about the remembered pen/keys permission is open.
     #[cfg_attr(not(all(target_os = "linux", feature = "portal")), allow(dead_code))]
     pen_rights_open: bool,
@@ -597,8 +609,9 @@ impl MirrorApp {
     }
 
     /// Start screen (D21): a large Presenter button, a Viewer button of the same size, the Miracast
-    /// button (feature `miracast`), and the rarely needed settings under "Advanced".
+    /// button (feature `miracast`); the rarely needed settings are behind the ⚙ (top right).
     fn home_ui(&mut self, ui: &mut egui::Ui) {
+        self.settings_button(ui);
         ui.add_space(40.0);
         ui.vertical_centered(|ui| {
             ui.heading("MirrorWire");
@@ -643,29 +656,7 @@ impl MirrorApp {
                 ui.colored_label(egui::Color32::LIGHT_RED, err);
             }
             ui.add_space(24.0);
-            egui::CollapsingHeader::new("Advanced")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.weak("Presenter UDP port:");
-                        if ui
-                            .add(egui::DragValue::new(&mut self.present_port).range(1..=65535))
-                            .changed()
-                        {
-                            if let Err(e) = mirrorwire_net::settings::save_port(
-                                &self.config_dir,
-                                self.present_port,
-                            ) {
-                                tracing::warn!("could not save port: {e:#}");
-                            }
-                        }
-                    });
-                    ui.weak(
-                        "The viewer finds this port automatically (mDNS, QR and the link all \
-                         include it).",
-                    );
-                    self.filmcraft_setting(ui);
-                });
+            self.debug_buttons(ui);
         });
         ui.add_space(24.0);
         self.footer(ui);
@@ -770,7 +761,7 @@ impl MirrorApp {
     #[cfg(not(all(target_os = "linux", feature = "portal")))]
     fn pen_rights_box(&mut self, _ui: &mut egui::Ui) {}
 
-    /// Start screen › Advanced: "Use the FilmCraft encoder", saved in `settings.json`. Here
+    /// Settings: "Use the FilmCraft encoder", saved in `settings.json`. Here
     /// and not in the presenter window, because a presenter whose default encoder fails never
     /// reaches that window's Quality panel.
     fn filmcraft_setting(&mut self, ui: &mut egui::Ui) {
@@ -1021,6 +1012,12 @@ impl eframe::App for MirrorApp {
                 egui::CentralPanel::default().show(ui, |ui| self.browse_ui(ui));
             }
             Screen::Miracast => self.miracast_ui(ui),
+            Screen::Settings => {
+                egui::CentralPanel::default().show(ui, |ui| self.settings_ui(ui));
+            }
+            Screen::Tests => {
+                egui::CentralPanel::default().show(ui, |ui| self.tests_ui(ui));
+            }
         }
     }
 }
