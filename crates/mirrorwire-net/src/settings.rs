@@ -67,6 +67,10 @@ pub struct Settings {
     /// unreadable means the main monitor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_target: Option<String>,
+    /// Settings (gear) "Debug": shows developer tools such as the hardware test checklist on
+    /// the start screen, `on` or `off`. Off when missing or unreadable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub debug: Option<String>,
 }
 
 /// A viewer ☰ menu choice kept for the next start ([`viewer_choice_saved`]). Pen and the
@@ -196,6 +200,22 @@ pub fn save_filmcraft_encoder(config_dir: &Path, on: bool) -> Result<()> {
         return Ok(());
     }
     settings.filmcraft_encoder = Some(value.to_owned());
+    settings.save(config_dir)
+}
+
+/// The saved Settings "Debug" toggle. Off unless `settings.json` says `on`.
+pub fn debug_saved(config_dir: &Path) -> bool {
+    Settings::load(config_dir).debug.as_deref() == Some("on")
+}
+
+/// Persist the Settings "Debug" toggle, keeping every other setting.
+pub fn save_debug(config_dir: &Path, on: bool) -> Result<()> {
+    let mut settings = Settings::load(config_dir);
+    let value = if on { "on" } else { "off" };
+    if settings.debug.as_deref() == Some(value) {
+        return Ok(());
+    }
+    settings.debug = Some(value.to_owned());
     settings.save(config_dir)
 }
 
@@ -366,6 +386,7 @@ mod tests {
             fullscreen: Some("on".into()),
             pen_only: Some("on".into()),
             capture_target: Some("window:Notepad\tUntitled - Notepad".into()),
+            debug: Some("on".into()),
         };
         settings.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), settings);
@@ -416,6 +437,20 @@ mod tests {
         std::fs::write(Settings::path(&dir), b"{not json").unwrap();
         assert!(!pen_pressure_saved(&dir));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn debug_is_off_by_default_and_persists() {
+        let dir = temp_dir();
+        assert!(!debug_saved(&dir));
+        save_port(&dir, 47556).unwrap();
+        save_debug(&dir, true).unwrap();
+        assert!(debug_saved(&dir));
+        assert_eq!(Settings::load(&dir).port, Some(47556));
+        save_debug(&dir, false).unwrap();
+        assert!(!debug_saved(&dir));
+        std::fs::write(Settings::path(&dir), r#"{"debug": 1}"#).unwrap();
+        assert!(!debug_saved(&dir));
     }
 
     #[test]
